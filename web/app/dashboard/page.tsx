@@ -6,6 +6,7 @@ import { BottomNav, FabMenu } from "@/components/ui/bottom-nav";
 import { ButtonLink } from "@/components/ui/button";
 import { goFetch } from "@/lib/go-api";
 import { SessionRecovery } from "./session-recovery";
+import { RecSection, type Recommendation } from "@/app/progres/rec-card";
 
 type Me = {
   id: string;
@@ -35,6 +36,21 @@ async function UserCard() {
   );
 }
 
+async function RecommendationCards() {
+  const email = await currentEmail();
+  if (!email) return null;
+  try {
+    const res = await goFetch("/v1/recommendations", email);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const recs: Recommendation[] = data.recommendations ?? [];
+    if (recs.length === 0) return null;
+    return <RecSection recs={recs} error={data.error} showRefresh={false} />;
+  } catch {
+    return null;
+  }
+}
+
 export default function DashboardPage() {
   return (
     <main className="mx-auto w-full max-w-3xl px-4 pt-10 pb-28 space-y-6">
@@ -61,6 +77,9 @@ export default function DashboardPage() {
       <ButtonLink href="/catat" block>
         ✎ Catat diary
       </ButtonLink>
+      <Suspense fallback={<div className="h-32 rounded-2xl bg-zinc-100 dark:bg-zinc-900 animate-pulse" />}>
+        <RecommendationCards />
+      </Suspense>
       <FabMenu items={[
         { label: "Catat diary", href: "/catat", icon: "✎" },
         { label: "Latihan langsung", href: "/langsung", icon: "▶" },

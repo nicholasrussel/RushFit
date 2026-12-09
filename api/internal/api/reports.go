@@ -228,7 +228,7 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 				pdf.SetTextColor(55, 65, 81)
 				pdf.SetXY(cx, rowStartY)
 				pdf.CellFormat(chartW, chartTitleH,
-					fmt.Sprintf("Minggu %d  (%d – %d %s)", week.WeekNum, week.StartDay, week.EndDay, mName),
+					fmt.Sprintf("Minggu %d  (%d-%d %s)", week.WeekNum, week.StartDay, week.EndDay, mName),
 					"", 0, "L", false, 0, "")
 
 				// Build daily volumes for this week
@@ -255,38 +255,30 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 		sectionHeader(pdf, "Analisis AI")
 		pdf.SetFont("Helvetica", "", 9)
 		pdf.SetTextColor(55, 65, 81)
-		pdf.MultiCell(contentW, 5, d.Insights, "", "L", false)
+		pdf.MultiCell(contentW, 5, d.Insights, "", "J", false)
 		pdf.Ln(4)
 	}
 
-	// ---- Two-column: exercise frequency + weight opportunities ----
-	colW := (contentW - 6) / 2
-	topY := pdf.GetY()
-
-	xLeft := pMargin
-	xRight := pMargin + colW + 6
-
-	pdf.SetXY(xLeft, topY)
-	sectionHeaderAt(pdf, xLeft, colW, "Frekuensi Latihan")
+	// ---- Exercise frequency ----
+	sectionHeader(pdf, "Frekuensi Latihan")
 	for i, e := range d.AllExercises {
 		fill := i%2 == 0
-		drawTwoColRow(pdf, xLeft, colW, e.Name, fmt.Sprintf("%dx", e.Count), fill)
+		drawTwoColRow(pdf, pMargin, contentW, e.Name, fmt.Sprintf("%dx", e.Count), fill)
 	}
-	leftEndY := pdf.GetY()
-
-	pdf.SetXY(xRight, topY)
-	sectionHeaderAt(pdf, xRight, colW, "Peluang Naik Beban")
-	for i, o := range d.WeightOps {
-		fill := i%2 == 0
-		drawTwoColRow(pdf, xRight, colW,
-			o.Exercise,
-			fmt.Sprintf("%s -> %s kg", fmtWeight(o.CurrentMax), fmtWeight(o.Suggested)),
-			fill)
-	}
-	rightEndY := pdf.GetY()
-
-	pdf.SetY(max(leftEndY, rightEndY))
 	pdf.Ln(6)
+
+	// ---- Weight opportunities ----
+	if len(d.WeightOps) > 0 {
+		sectionHeader(pdf, "Peluang Naik Beban")
+		for i, o := range d.WeightOps {
+			fill := i%2 == 0
+			drawTwoColRow(pdf, pMargin, contentW,
+				o.Exercise,
+				fmt.Sprintf("%s -> %s kg", fmtWeight(o.CurrentMax), fmtWeight(o.Suggested)),
+				fill)
+		}
+		pdf.Ln(6)
+	}
 
 	// ---- Weekly log ----
 	sectionHeader(pdf, "Log Mingguan")
@@ -362,17 +354,6 @@ func sectionHeader(pdf *fpdf.Fpdf, title string) {
 	pdf.Ln(5)
 	pdf.SetDrawColor(229, 231, 235)
 	pdf.Line(pMargin, pdf.GetY(), pMargin+contentW, pdf.GetY())
-	pdf.Ln(3)
-}
-
-func sectionHeaderAt(pdf *fpdf.Fpdf, x, w float64, title string) {
-	pdf.SetFont("Helvetica", "B", 10)
-	pdf.SetTextColor(17, 24, 39)
-	pdf.SetX(x)
-	pdf.Cell(w, 5, title)
-	pdf.Ln(5)
-	pdf.SetDrawColor(229, 231, 235)
-	pdf.Line(x, pdf.GetY(), x+w, pdf.GetY())
 	pdf.Ln(3)
 }
 

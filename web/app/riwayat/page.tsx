@@ -27,9 +27,10 @@ const FILTERS: { value: WorkoutKind | ""; label: string }[] = [
   { value: "cardio", label: "Cardio" },
   { value: "gym", label: "Gym" },
   { value: "bodyweight", label: "Bodyweight" },
+  { value: "mixed", label: "Gym + BW" },
 ];
 
-const KIND_BADGE: Record<WorkoutKind, string> = { cardio: "C", gym: "G", bodyweight: "B" };
+const KIND_BADGE: Record<WorkoutKind, string> = { cardio: "C", gym: "G", bodyweight: "B", mixed: "M" };
 
 function subline(w: WorkoutSummary, unit: Unit = "metric"): string {
   const parts = [formatDateShort(w.started_at)];

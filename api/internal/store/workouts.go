@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -93,8 +94,9 @@ type Exercise struct {
 
 // ListExercises mengembalikan gerakan bawaan dan milik pengguna, beserta set
 // pertama dari sesi terakhir pengguna untuk gerakan itu ("Terakhir: 60 kg × 10").
+// kind="mixed" mengembalikan semua gerakan gym dan bodyweight sekaligus.
 func (db *DB) ListExercises(ctx context.Context, userID, kind string) ([]Exercise, error) {
-	rows, err := db.Query(ctx, `
+	const q = `
 		SELECT e.id, e.name, e.muscle_group, e.kind, e.bodyweight_factor::float8, e.measure,
 		       l.weight_kg::float8, l.reps, l.extra_weight_kg::float8, l.n
 		FROM exercises e
@@ -114,9 +116,16 @@ func (db *DB) ListExercises(ctx context.Context, userID, kind string) ([]Exercis
 			ORDER BY s.position
 			LIMIT 1
 		) l ON true
-		WHERE e.kind = $2 AND (e.created_by IS NULL OR e.created_by = $1)
+		WHERE %s AND (e.created_by IS NULL OR e.created_by = $1)
 		ORDER BY e.muscle_group, e.name
-	`, userID, kind)
+	`
+	var rows pgx.Rows
+	var err error
+	if kind == "mixed" {
+		rows, err = db.Query(ctx, fmt.Sprintf(q, "e.kind IN ('gym','bodyweight')"), userID)
+	} else {
+		rows, err = db.Query(ctx, fmt.Sprintf(q, "e.kind = $2"), userID, kind)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -141,14 +150,27 @@ type ExerciseMET struct {
 
 // ExerciseMETs memetakan id gerakan (yang boleh dipakai pengguna ini, jenis
 // tertentu) ke MET kode Compendium-nya. Id yang tidak dikenal tidak muncul.
+// kind="mixed" menerima gerakan gym maupun bodyweight sekaligus.
 func (db *DB) ExerciseMETs(ctx context.Context, userID, kind, version string, ids []string) (map[string]ExerciseMET, error) {
-	rows, err := db.Query(ctx, `
-		SELECT e.id::text, e.name, m.met::float8, e.bodyweight_factor::float8, e.measure = 'seconds'
-		FROM exercises e
-		JOIN met_values m ON m.compendium_code = e.compendium_code AND m.compendium_version = $3
-		WHERE e.id::text = ANY($4) AND e.kind = $2
-		  AND (e.created_by IS NULL OR e.created_by = $1)
-	`, userID, kind, version, ids)
+	var rows pgx.Rows
+	var err error
+	if kind == "mixed" {
+		rows, err = db.Query(ctx, `
+			SELECT e.id::text, e.name, m.met::float8, e.bodyweight_factor::float8, e.measure = 'seconds'
+			FROM exercises e
+			JOIN met_values m ON m.compendium_code = e.compendium_code AND m.compendium_version = $2
+			WHERE e.id::text = ANY($3) AND e.kind IN ('gym','bodyweight')
+			  AND (e.created_by IS NULL OR e.created_by = $1)
+		`, userID, version, ids)
+	} else {
+		rows, err = db.Query(ctx, `
+			SELECT e.id::text, e.name, m.met::float8, e.bodyweight_factor::float8, e.measure = 'seconds'
+			FROM exercises e
+			JOIN met_values m ON m.compendium_code = e.compendium_code AND m.compendium_version = $3
+			WHERE e.id::text = ANY($4) AND e.kind = $2
+			  AND (e.created_by IS NULL OR e.created_by = $1)
+		`, userID, kind, version, ids)
+	}
 	if err != nil {
 		return nil, err
 	}

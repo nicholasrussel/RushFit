@@ -34,8 +34,8 @@ func (s *Server) createTemplate(c *gin.Context) {
 		fail(c, inputError{"nama template wajib diisi"})
 		return
 	}
-	if in.Kind != "gym" && in.Kind != "bodyweight" {
-		fail(c, inputError{"jenis harus gym atau bodyweight"})
+	if in.Kind != "gym" && in.Kind != "bodyweight" && in.Kind != "mixed" {
+		fail(c, inputError{"jenis harus gym, bodyweight, atau mixed"})
 		return
 	}
 	if len(in.Exercises) == 0 {

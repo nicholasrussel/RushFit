@@ -12,7 +12,7 @@ function TemplateCard({ t }: { t: Template }) {
   const [error, setError] = useState<string | null>(null);
   const [deleting, startDeleting] = useTransition();
 
-  const kind = t.kind === "gym" ? "Gym" : "Bodyweight";
+  const kind = t.kind === "gym" ? "Gym" : t.kind === "mixed" ? "Gym + BW" : "Bodyweight";
   const sub = `${kind} · ${t.exercise_count} gerakan · ${t.set_count} set`;
 
   const handleDelete = () => {

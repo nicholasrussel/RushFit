@@ -9,7 +9,7 @@ import type { Exercise } from "@/lib/types";
 type Props = {
   exercise: LiveExercise;
   exRef: Exercise | undefined;
-  kind: "gym" | "bodyweight";
+  kind: "gym" | "bodyweight" | "mixed";
   onUpdate: (fn: (e: LiveExercise) => LiveExercise) => void;
   onMarkDone: (setKey: number) => void;
   onRemove?: () => void;
@@ -83,10 +83,12 @@ function LiveSetRow({
 }
 
 export function LiveExerciseCard({ exercise: ex, kind, onUpdate, onMarkDone, onRemove }: Props) {
+  // Untuk sesi mixed: pakai kind per gerakan; fallback ke session kind untuk sesi lama.
+  const exKind: "gym" | "bodyweight" = ex.kind ?? (kind === "bodyweight" ? "bodyweight" : "gym");
   const timed = ex.measure === "seconds";
-  const showWeight = !timed && (kind === "gym" || ex.use_extra);
+  const showWeight = !timed && (exKind === "gym" || ex.use_extra);
   const repsLabel = timed ? "Detik" : "Rep";
-  const weightLabel = kind === "gym" ? "Beban (kg)" : "Tambahan (kg)";
+  const weightLabel = exKind === "gym" ? "Beban (kg)" : "Tambahan (kg)";
 
   const updateSet = (key: number, patch: Partial<LiveSet>) => {
     onUpdate((e) => ({
@@ -133,7 +135,7 @@ export function LiveExerciseCard({ exercise: ex, kind, onUpdate, onMarkDone, onR
         )}
       </div>
 
-      {kind === "bodyweight" && !timed && (
+      {exKind === "bodyweight" && !timed && (
         <Switch
           label="Pakai beban tambahan"
           checked={ex.use_extra}

@@ -23,7 +23,7 @@ export function TemplatePicker({ templates }: { templates: Template[] }) {
       <p className="text-sm font-medium text-muted">Dari template</p>
       <div className="space-y-2">
         {templates.map((t) => {
-          const kind = t.kind === "gym" ? "Gym" : "Bodyweight";
+          const kind = t.kind === "gym" ? "Gym" : t.kind === "mixed" ? "Gym + BW" : "Bodyweight";
           const sub = `${kind} · ${t.exercise_count} gerakan`;
           return (
             <button

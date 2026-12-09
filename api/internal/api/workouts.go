@@ -56,11 +56,11 @@ type workoutInput struct {
 // ---------- Kontrak response hitungan ----------
 
 type exerciseResult struct {
-	ExerciseID string   `json:"exercise_id"`
-	VolumeKg   float64  `json:"volume_kg"`
-	Calories   *float64 `json:"calories"`
-	// Beban tiap set yang dipakai untuk volume; untuk bodyweight ini beban efektif.
+	ExerciseID   string    `json:"exercise_id"`
+	VolumeKg     float64   `json:"volume_kg"`
+	Calories     *float64  `json:"calories"`
 	SetWeightsKg []float64 `json:"set_weights_kg"`
+	isBodyweight bool      // per gerakan; dipakai toNewWorkout, tidak dikirim ke klien
 }
 
 type calcResult struct {
@@ -123,7 +123,7 @@ func validate(in *workoutInput, requireStart bool) error {
 		if in.Cardio.DistanceM <= 0 || in.Cardio.DistanceM > maxDistanceM {
 			return inputError{"jarak wajib diisi untuk cardio"}
 		}
-	case "gym", "bodyweight":
+	case "gym", "bodyweight", "mixed":
 		if len(in.Exercises) == 0 {
 			return inputError{"tambahkan minimal satu gerakan"}
 		}
@@ -188,9 +188,9 @@ func (s *Server) compute(ctx context.Context, user *store.User, in *workoutInput
 			res.PaceSecPerKm = &pace
 		}
 
-	case "gym", "bodyweight":
-		bodyweight := in.Kind == "bodyweight"
-		if bodyweight && weight == nil {
+	case "gym", "bodyweight", "mixed":
+		// mixed dan bodyweight butuh berat badan untuk menghitung beban efektif.
+		if in.Kind != "gym" && weight == nil {
 			return nil, inputError{"isi berat badan dulu; beban efektif dihitung dari berat badan"}
 		}
 		ids := make([]string, len(in.Exercises))
@@ -210,8 +210,10 @@ func (s *Server) compute(ctx context.Context, user *store.User, in *workoutInput
 			if !ok {
 				return nil, inputError{"gerakan tidak dikenal"}
 			}
+			// Untuk sesi mixed: deteksi per gerakan dari Factor (non-nil = bodyweight).
+			isBodyweight := info.Factor != nil
 			factor := 1.0
-			if info.Factor != nil {
+			if isBodyweight {
 				factor = *info.Factor
 			}
 			sets := make([]calc.Set, len(ex.Sets))
@@ -220,9 +222,8 @@ func (s *Server) compute(ctx context.Context, user *store.User, in *workoutInput
 				w := st.WeightKg
 				switch {
 				case info.Timed:
-					// Gerakan tahan: reps berisi detik, tidak menyumbang volume atau kepadatan.
 					w = 0
-				case bodyweight:
+				case isBodyweight && weight != nil:
 					w = calc.Round(calc.EffectiveWeight(*weight, factor, st.ExtraWeightKg), 2)
 					totalReps += st.Reps
 				default:
@@ -234,22 +235,25 @@ func (s *Server) compute(ctx context.Context, user *store.User, in *workoutInput
 			mets[i], counts[i], volumes[i] = info.MET, len(sets), calc.Volume(sets)
 			res.VolumeKg += volumes[i]
 			res.Exercises = append(res.Exercises, exerciseResult{
-				ExerciseID: ex.ExerciseID, VolumeKg: volumes[i], SetWeightsKg: weights,
+				ExerciseID:   ex.ExerciseID,
+				VolumeKg:     volumes[i],
+				SetWeightsKg: weights,
+				isBodyweight: isBodyweight,
 			})
 		}
-		if !bodyweight {
-			met, _ = calc.WeightedMET(mets, counts)
-		} else if in.DurationSec != nil {
-			// Bodyweight: satu MET untuk seluruh sesi, dipilih dari kepadatan latihan.
+		if in.Kind == "bodyweight" && in.DurationSec != nil {
+			// Pure bodyweight: satu MET untuk seluruh sesi dari kepadatan repetisi.
 			code, ok := calc.BodyweightCode(totalReps, *in.DurationSec)
 			if !ok {
-				// Hanya gerakan tahan: tidak ada repetisi untuk diukur, pakai nilai umum.
 				code = calc.BodyweightGeneralCode
 			}
 			if met, err = s.db.METByCode(ctx, code, calc.CompendiumVersion); err != nil {
 				return nil, err
 			}
 			res.CompendiumCode = &code
+		} else {
+			// gym atau mixed: rata-rata tertimbang MET berdasarkan jumlah set.
+			met, _ = calc.WeightedMET(mets, counts)
 		}
 	}
 
@@ -306,9 +310,10 @@ func toNewWorkout(user *store.User, in *workoutInput, res *calcResult) store.New
 	}
 	for i, ex := range in.Exercises {
 		sets := make([]store.NewSet, len(ex.Sets))
+		bw := in.Kind == "bodyweight" || res.Exercises[i].isBodyweight
 		for j, st := range ex.Sets {
 			sets[j] = store.NewSet{WeightKg: res.Exercises[i].SetWeightsKg[j], Reps: st.Reps}
-			if in.Kind == "bodyweight" {
+			if bw {
 				extra := st.ExtraWeightKg
 				sets[j].ExtraKg = &extra
 			}
@@ -450,7 +455,7 @@ func (s *Server) deleteWorkout(c *gin.Context) {
 // GET /v1/workouts?kind=cardio|gym|bodyweight — riwayat, terbaru dulu.
 func (s *Server) listWorkouts(c *gin.Context) {
 	kind := c.Query("kind")
-	if kind != "" && kind != "cardio" && kind != "gym" && kind != "bodyweight" {
+	if kind != "" && kind != "cardio" && kind != "gym" && kind != "bodyweight" && kind != "mixed" {
 		fail(c, inputError{"jenis latihan tidak dikenal"})
 		return
 	}
@@ -475,7 +480,7 @@ func (s *Server) getWorkout(c *gin.Context) {
 // GET /v1/exercises?kind=gym
 func (s *Server) listExercises(c *gin.Context) {
 	kind := c.DefaultQuery("kind", "gym")
-	if kind != "gym" && kind != "bodyweight" {
+	if kind != "gym" && kind != "bodyweight" && kind != "mixed" {
 		fail(c, inputError{"jenis gerakan tidak dikenal"})
 		return
 	}

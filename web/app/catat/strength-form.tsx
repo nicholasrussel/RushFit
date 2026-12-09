@@ -13,7 +13,7 @@ import type { Exercise, SetInput, Workout, WorkoutInput } from "@/lib/types";
 import { saveWorkout, updateWorkout } from "./actions";
 import { usePreview } from "./use-preview";
 
-type Kind = "gym" | "bodyweight";
+type Kind = "gym" | "bodyweight" | "mixed";
 type SetDraft = { key: number; weight: string; reps: string };
 /** useExtra hanya dipakai bodyweight: kolom beban tambahan tampil atau tidak. */
 type ExerciseDraft = { key: number; exerciseId: string; useExtra: boolean; sets: SetDraft[] };
@@ -22,17 +22,16 @@ const isBlank = (s: SetDraft) => s.weight.trim() === "" && s.reps.trim() === "";
 const asText = (n: number) => String(n).replace(".", ",");
 
 /** Ubah draf menjadi set yang valid, atau null bila ada yang belum terisi benar. */
-function parseSets(kind: Kind, item: ExerciseDraft, unit: Unit = "metric"): SetInput[] | null {
+function parseSets(exerciseKind: "gym" | "bodyweight", item: ExerciseDraft, unit: Unit = "metric"): SetInput[] | null {
   const out: SetInput[] = [];
   for (const s of item.sets) {
     const reps = parseDecimal(s.reps);
     if (reps === null || reps < 1 || !Number.isInteger(reps)) return null;
-    if (kind === "gym") {
+    if (exerciseKind === "gym") {
       const weight = parseDecimal(s.weight);
       if (weight === null || weight < 0) return null;
       out.push({ reps, weight_kg: unitWeightToKg(weight, unit) });
     } else {
-      // Beban tambahan boleh kosong (= 0), tapi kalau diisi harus angka.
       const extra = item.useExtra && s.weight.trim() !== "" ? parseDecimal(s.weight) : 0;
       if (extra === null || extra < 0) return null;
       out.push({ reps, extra_weight_kg: extra != null ? unitWeightToKg(extra, unit) : extra });
@@ -51,9 +50,10 @@ function buildExercises(
   const out = [];
   for (const it of items) {
     if (!it.exerciseId) return { problem: "Pilih gerakan terlebih dahulu." };
-    const sets = parseSets(kind, it, unit);
+    const exKind: "gym" | "bodyweight" = kind === "mixed" ? (byId.get(it.exerciseId)?.kind ?? "gym") : kind;
+    const sets = parseSets(exKind, it, unit);
     if (!sets) {
-      const what = kind === "gym" ? "beban dan repetisi" : "repetisi";
+      const what = exKind === "gym" ? "beban dan repetisi" : "repetisi";
       return { problem: `Lengkapi ${what} ${byId.get(it.exerciseId)?.name ?? "gerakan"}.` };
     }
     out.push({ exercise_id: it.exerciseId, sets });
@@ -61,10 +61,10 @@ function buildExercises(
   return { exercises: out };
 }
 
-function lastText(kind: Kind, e: Exercise, unit: Unit = "metric"): string {
+function lastText(exerciseKind: "gym" | "bodyweight", e: Exercise, unit: Unit = "metric"): string {
   if (e.last_reps == null) return "Belum pernah dicatat.";
   if (e.measure === "seconds") return `Terakhir: ${e.last_sets ?? 1} × ${e.last_reps} dtk`;
-  if (kind === "gym") return `Terakhir: ${formatWeightUnit(e.last_weight_kg ?? 0, unit)} × ${e.last_reps}`;
+  if (exerciseKind === "gym") return `Terakhir: ${formatWeightUnit(e.last_weight_kg ?? 0, unit)} × ${e.last_reps}`;
   const extra = e.last_extra_kg ? ` · +${formatWeightUnit(e.last_extra_kg, unit)}` : "";
   return `Terakhir: ${e.last_sets ?? 1} × ${e.last_reps}${extra}`;
 }
@@ -75,18 +75,22 @@ function initialItems(kind: Kind, unit: Unit = "metric", initial?: Workout): Exe
     return [{ key: 0, exerciseId: "", useExtra: false, sets: [{ key: 1, weight: "", reps: "" }] }];
   }
   let key = 0;
-  return initial.exercises.map((e) => ({
-    key: key++,
-    exerciseId: e.exercise_id,
-    useExtra: kind === "bodyweight" && e.sets.some((s) => !!s.extra_weight_kg),
-    sets: e.sets.map((s) => ({
+  return initial.exercises.map((e) => {
+    // Untuk sesi mixed: deteksi per gerakan dari extra_weight_kg (non-null = bodyweight).
+    const isBW = kind === "bodyweight" || (kind === "mixed" && e.sets.length > 0 && e.sets[0].extra_weight_kg !== null);
+    return {
       key: key++,
-      weight: kind === "gym"
-        ? asText(kgToUnit(s.weight_kg, unit))
-        : s.extra_weight_kg ? asText(kgToUnit(s.extra_weight_kg, unit)) : "",
-      reps: String(s.reps),
-    })),
-  }));
+      exerciseId: e.exercise_id,
+      useExtra: isBW && e.sets.some((s) => !!s.extra_weight_kg),
+      sets: e.sets.map((s) => ({
+        key: key++,
+        weight: isBW
+          ? (s.extra_weight_kg ? asText(kgToUnit(s.extra_weight_kg, unit)) : "")
+          : asText(kgToUnit(s.weight_kg, unit)),
+        reps: String(s.reps),
+      })),
+    };
+  });
 }
 
 /**
@@ -132,15 +136,15 @@ export function StrengthForm({
 
   const chooseExercise = (key: number, exerciseId: string) => {
     const last = byId.get(exerciseId);
+    const exKind: "gym" | "bodyweight" = kind === "mixed" ? (last?.kind ?? "gym") : (kind as "gym" | "bodyweight");
     updateItem(key, (it) => {
-      // Set yang masih kosong diisi dengan angka terakhir gerakan itu sebagai titik awal.
       if (last?.last_reps == null || !it.sets.every(isBlank)) return { ...it, exerciseId };
-      const lastWeightKg = kind === "gym" ? last.last_weight_kg : last.last_extra_kg;
-      const weight = lastWeightKg ? asText(kgToUnit(lastWeightKg, unit)) : kind === "gym" ? "0" : "";
+      const lastWeightKg = exKind === "gym" ? last.last_weight_kg : last.last_extra_kg;
+      const weight = lastWeightKg ? asText(kgToUnit(lastWeightKg, unit)) : exKind === "gym" ? "0" : "";
       return {
         ...it,
         exerciseId,
-        useExtra: kind === "bodyweight" && !!last.last_extra_kg,
+        useExtra: exKind === "bodyweight" && !!last.last_extra_kg,
         sets: it.sets.map((s, i) => (i === 0 ? { ...s, weight, reps: String(last.last_reps) } : s)),
       };
     });
@@ -207,8 +211,9 @@ export function StrengthForm({
     >
       {items.map((it, idx) => {
         const chosen = byId.get(it.exerciseId);
+        const exKind: "gym" | "bodyweight" = kind === "mixed" ? (chosen?.kind ?? "gym") : (kind as "gym" | "bodyweight");
         const timed = chosen?.measure === "seconds";
-        const showWeight = !timed && (kind === "gym" || it.useExtra);
+        const showWeight = !timed && (exKind === "gym" || it.useExtra);
         const effective = timed ? null : preview?.exercises[idx]?.set_weights_kg[0];
         return (
           <Card key={it.key} className="space-y-3">
@@ -232,7 +237,7 @@ export function StrengthForm({
                     </optgroup>
                   ))}
                 </Select>
-                {chosen ? <p className="mt-1.5 text-sm text-muted">{lastText(kind, chosen, unit)}</p> : null}
+                {chosen ? <p className="mt-1.5 text-sm text-muted">{lastText(exKind, chosen, unit)}</p> : null}
               </div>
               {items.length > 1 ? (
                 <Button
@@ -247,7 +252,7 @@ export function StrengthForm({
               ) : null}
             </div>
 
-            {kind === "bodyweight" && !timed ? (
+            {exKind === "bodyweight" && !timed ? (
               <Switch
                 label="Pakai beban tambahan"
                 checked={it.useExtra}
@@ -258,7 +263,7 @@ export function StrengthForm({
             <div className="space-y-2">
               <SetRowHeader
                 showWeight={showWeight}
-                weightLabel={kind === "gym"
+                weightLabel={exKind === "gym"
                   ? `Beban (${unit === "imperial" ? "lb" : "kg"})`
                   : `Tambahan (${unit === "imperial" ? "lb" : "kg"})`}
                 repsLabel={timed ? "Detik" : "Rep"}
@@ -291,7 +296,7 @@ export function StrengthForm({
               ))}
             </div>
 
-            {kind === "bodyweight" && effective != null ? (
+            {exKind === "bodyweight" && effective != null ? (
               <p className="text-sm text-muted">Beban efektif set 1: {formatWeightUnit(effective, unit)}</p>
             ) : null}
 
@@ -330,7 +335,7 @@ export function StrengthForm({
         <StatCard label="Kalori" value={preview?.calories != null ? formatKcal(preview.calories) : "–"} accent />
       </div>
 
-      {kind === "bodyweight" ? (
+      {kind === "bodyweight" || kind === "mixed" ? (
         <p className="text-sm text-muted">
           Beban efektif dihitung dari berat badan di profil. Volume adalah total beban yang terangkat: beban efektif ×
           repetisi, dijumlah dari semua set.

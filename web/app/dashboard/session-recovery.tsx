@@ -7,7 +7,7 @@ import { loadLiveSession, clearLiveSession, elapsedSec, formatElapsed } from "@/
 export function SessionRecovery() {
   const router = useRouter();
   const [draft, setDraft] = useState<{
-    kind: "gym" | "bodyweight";
+    kind: "gym" | "bodyweight" | "mixed";
     templateName?: string;
     exerciseCount: number;
     doneSetCount: number;
@@ -40,7 +40,7 @@ export function SessionRecovery() {
 
   if (!draft) return null;
 
-  const kind = draft.kind === "gym" ? "Gym" : "Bodyweight";
+  const kind = draft.kind === "gym" ? "Gym" : draft.kind === "mixed" ? "Gym + BW" : "Bodyweight";
   const title = draft.templateName ?? kind;
   const sub = draft.exerciseCount > 0
     ? `${draft.exerciseCount} gerakan · ${draft.doneSetCount} set selesai`

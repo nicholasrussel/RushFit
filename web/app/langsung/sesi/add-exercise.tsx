@@ -6,7 +6,7 @@ import { Field, Select } from "@/components/ui/field";
 import type { Exercise } from "@/lib/types";
 
 type Props = {
-  kind: "gym" | "bodyweight";
+  kind: "gym" | "bodyweight" | "mixed";
   exercises: Exercise[];
   onAdd: (e: Exercise) => void;
   onClose: () => void;

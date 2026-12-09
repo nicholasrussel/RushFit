@@ -13,7 +13,7 @@ export type TemplateExercise = {
 export type Template = {
   id: string;
   name: string;
-  kind: "gym" | "bodyweight";
+  kind: "gym" | "bodyweight" | "mixed";
   exercises: TemplateExercise[];
   exercise_count: number;
   set_count: number;

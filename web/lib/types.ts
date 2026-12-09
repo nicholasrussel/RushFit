@@ -1,4 +1,4 @@
-export type WorkoutKind = "cardio" | "gym" | "bodyweight";
+export type WorkoutKind = "cardio" | "gym" | "bodyweight" | "mixed";
 export type CardioActivity = "run" | "walk" | "cycle" | "swim";
 
 export const CARDIO_ACTIVITIES: { key: CardioActivity; label: string }[] = [

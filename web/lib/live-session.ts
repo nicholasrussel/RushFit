@@ -13,6 +13,7 @@ export type LiveExercise = {
   exercise_id: string;
   name: string;
   muscle_group: string;
+  kind: "gym" | "bodyweight"; // per gerakan; untuk sesi mixed
   measure: "reps" | "seconds";
   use_extra: boolean;
   sets: LiveSet[];
@@ -20,7 +21,7 @@ export type LiveExercise = {
 
 export type LiveSession = {
   startedAt: string;
-  kind: "gym" | "bodyweight";
+  kind: "gym" | "bodyweight" | "mixed";
   templateId?: string;
   templateName?: string;
   exercises: LiveExercise[];

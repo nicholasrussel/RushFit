@@ -35,7 +35,7 @@ function initialDrafts(t?: Template): ExDraft[] {
 }
 
 function parseDrafts(
-  kind: "gym" | "bodyweight",
+  kind: "gym" | "bodyweight" | "mixed",
   items: ExDraft[],
   byId: Map<string, Exercise>,
 ): TemplateExercise[] | null {
@@ -43,11 +43,12 @@ function parseDrafts(
   for (const it of items) {
     if (!it.exerciseId) return null;
     const ref = byId.get(it.exerciseId);
+    const exKind = kind === "mixed" ? (ref?.kind ?? "gym") : kind;
     const sets: TemplateSet[] = [];
     for (const s of it.sets) {
       const reps = parseDecimal(s.reps);
       if (reps === null || reps < 1 || !Number.isInteger(reps)) return null;
-      const weight = s.weight.trim() !== "" ? parseDecimal(s.weight) : null;
+      const weight = exKind === "gym" && s.weight.trim() !== "" ? parseDecimal(s.weight) : null;
       sets.push({ weight_kg: weight, reps });
     }
     out.push({
@@ -62,7 +63,7 @@ function parseDrafts(
 
 export function TemplateEditor({ initial }: { initial?: Template }) {
   const router = useRouter();
-  const [kind, setKind] = useState<"gym" | "bodyweight">(initial?.kind ?? "gym");
+  const [kind, setKind] = useState<"gym" | "bodyweight" | "mixed">(initial?.kind ?? "gym");
   const [name, setName] = useState(initial?.name ?? "");
   const [items, setItems] = useState<ExDraft[]>(() => initialDrafts(initial));
   const [exercises, setExercises] = useState<Exercise[]>([]);
@@ -145,8 +146,6 @@ export function TemplateEditor({ initial }: { initial?: Template }) {
     });
   };
 
-  const showWeight = kind === "gym";
-
   return (
     <div className="space-y-5">
       <Field label="Nama template" htmlFor="tmpl-name">
@@ -164,85 +163,90 @@ export function TemplateEditor({ initial }: { initial?: Template }) {
           <Select
             id="tmpl-kind"
             value={kind}
-            onChange={(e) => setKind(e.target.value as "gym" | "bodyweight")}
+            onChange={(e) => setKind(e.target.value as "gym" | "bodyweight" | "mixed")}
           >
             <option value="gym">Gym / Beban</option>
             <option value="bodyweight">Bodyweight</option>
+            <option value="mixed">Gym + Bodyweight</option>
           </Select>
         </Field>
       )}
 
-      {items.map((it, idx) => (
-        <Card key={it.key} className="space-y-3">
-          <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">
-              <Select
-                aria-label={`Gerakan ${idx + 1}`}
-                value={it.exerciseId}
-                onChange={(e) => chooseExercise(it.key, e.target.value)}
-              >
-                <option value="" disabled>Pilih gerakan</option>
-                {groups.map(([group, list]) => (
-                  <optgroup key={group} label={group}>
-                    {list.map((e) => (
-                      <option key={e.id} value={e.id}>{e.name}</option>
-                    ))}
-                  </optgroup>
-                ))}
-              </Select>
-              {it.exerciseId && byId.get(it.exerciseId) && (
-                <p className="mt-1 text-xs text-muted">
-                  {byId.get(it.exerciseId)!.last_reps != null
-                    ? `Terakhir: ${byId.get(it.exerciseId)!.last_reps} rep${showWeight && byId.get(it.exerciseId)!.last_weight_kg ? ` · ${byId.get(it.exerciseId)!.last_weight_kg} kg` : ""}`
-                    : "Belum pernah dicatat."}
-                </p>
+      {items.map((it, idx) => {
+        const exKind = kind === "mixed" ? (byId.get(it.exerciseId)?.kind ?? "gym") : kind;
+        const showWeight = exKind === "gym";
+        return (
+          <Card key={it.key} className="space-y-3">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <Select
+                  aria-label={`Gerakan ${idx + 1}`}
+                  value={it.exerciseId}
+                  onChange={(e) => chooseExercise(it.key, e.target.value)}
+                >
+                  <option value="" disabled>Pilih gerakan</option>
+                  {groups.map(([group, list]) => (
+                    <optgroup key={group} label={group}>
+                      {list.map((e) => (
+                        <option key={e.id} value={e.id}>{e.name}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </Select>
+                {it.exerciseId && byId.get(it.exerciseId) && (
+                  <p className="mt-1 text-xs text-muted">
+                    {byId.get(it.exerciseId)!.last_reps != null
+                      ? `Terakhir: ${byId.get(it.exerciseId)!.last_reps} rep${showWeight && byId.get(it.exerciseId)!.last_weight_kg ? ` · ${byId.get(it.exerciseId)!.last_weight_kg} kg` : ""}`
+                      : "Belum pernah dicatat."}
+                  </p>
+                )}
+              </div>
+              {items.length > 1 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-12 text-muted"
+                  onClick={() => setItems((list) => list.filter((x) => x.key !== it.key))}
+                >
+                  Hapus
+                </Button>
               )}
             </div>
-            {items.length > 1 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-12 text-muted"
-                onClick={() => setItems((list) => list.filter((x) => x.key !== it.key))}
-              >
-                Hapus
-              </Button>
-            )}
-          </div>
 
-          <div className="space-y-2">
-            <SetRowHeader
-              showWeight={showWeight}
-              weightLabel="Beban (kg)"
-              repsLabel="Rep"
-            />
-            {it.sets.map((s, i) => (
-              <SetRow
-                key={s.key}
-                index={i + 1}
+            <div className="space-y-2">
+              <SetRowHeader
                 showWeight={showWeight}
-                weight={s.weight}
-                reps={s.reps}
-                onWeightChange={(w) =>
-                  updateItem(it.key, (x) => ({ ...x, sets: x.sets.map((y) => (y.key === s.key ? { ...y, weight: w } : y)) }))
-                }
-                onRepsChange={(r) =>
-                  updateItem(it.key, (x) => ({ ...x, sets: x.sets.map((y) => (y.key === s.key ? { ...y, reps: r } : y)) }))
-                }
-                onRemove={
-                  it.sets.length > 1
-                    ? () => updateItem(it.key, (x) => ({ ...x, sets: x.sets.filter((y) => y.key !== s.key) }))
-                    : undefined
-                }
+                weightLabel="Beban (kg)"
+                repsLabel="Rep"
               />
-            ))}
-          </div>
+              {it.sets.map((s, i) => (
+                <SetRow
+                  key={s.key}
+                  index={i + 1}
+                  showWeight={showWeight}
+                  weight={s.weight}
+                  reps={s.reps}
+                  onWeightChange={(w) =>
+                    updateItem(it.key, (x) => ({ ...x, sets: x.sets.map((y) => (y.key === s.key ? { ...y, weight: w } : y)) }))
+                  }
+                  onRepsChange={(r) =>
+                    updateItem(it.key, (x) => ({ ...x, sets: x.sets.map((y) => (y.key === s.key ? { ...y, reps: r } : y)) }))
+                  }
+                  onRemove={
+                    it.sets.length > 1
+                      ? () => updateItem(it.key, (x) => ({ ...x, sets: x.sets.filter((y) => y.key !== s.key) }))
+                      : undefined
+                  }
+                />
+              ))}
+            </div>
 
-          <Button variant="secondary" size="sm" onClick={() => addSet(it.key)}>
-            + Tambah set
-          </Button>
-        </Card>
-      ))}
+            <Button variant="secondary" size="sm" onClick={() => addSet(it.key)}>
+              + Tambah set
+            </Button>
+          </Card>
+        );
+      })}
 
       <Button variant="secondary" block onClick={addExercise}>
         + Tambah gerakan

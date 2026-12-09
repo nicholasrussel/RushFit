@@ -5,7 +5,9 @@ import type { Workout, WorkoutSet } from "@/lib/types";
 /** Gym: "60 kg × 10". Bodyweight: "20 rep" atau "8 rep +10 kg". Tahan: "45 dtk". */
 function setText(kind: Workout["kind"], s: WorkoutSet, measure: string, unit: Unit): string {
   if (measure === "seconds") return `${s.reps} dtk`;
-  if (kind !== "bodyweight") return `${formatWeightUnit(s.weight_kg, unit)} × ${s.reps}`;
+  // Untuk sesi mixed: deteksi per set dari extra_weight_kg (non-null = bodyweight).
+  const isBW = kind === "bodyweight" || (kind === "mixed" && s.extra_weight_kg !== null);
+  if (!isBW) return `${formatWeightUnit(s.weight_kg, unit)} × ${s.reps}`;
   return s.extra_weight_kg
     ? `${s.reps} rep +${formatWeightUnit(s.extra_weight_kg, unit)}`
     : `${s.reps} rep`;
@@ -58,7 +60,7 @@ export function CalorieFormula({ w }: { w: Workout }) {
           MET diambil dari Compendium of Physical Activities {w.compendium_version}
           {w.kind === "cardio"
             ? " menurut aktivitas dan kecepatan rata-rata."
-            : w.kind === "gym"
+            : w.kind === "gym" || w.kind === "mixed"
               ? ", dirata-rata menurut jumlah set tiap gerakan."
               : " menurut kepadatan latihan (total repetisi per menit)."}{" "}
           Berat badan adalah yang tersimpan saat sesi dicatat.
@@ -82,7 +84,7 @@ export function ExerciseList({ w, unit = "metric" }: { w: Workout; unit?: Unit }
             {e.sets.map((s) => setText(w.kind, s, e.measure, unit)).join("  ·  ")}
           </p>
           <p className="mt-1 text-sm text-muted">
-            {w.kind === "bodyweight" && e.measure !== "seconds" && e.sets[0]
+            {(w.kind === "bodyweight" || (w.kind === "mixed" && e.sets[0]?.extra_weight_kg !== null)) && e.measure !== "seconds" && e.sets[0]
               ? `Beban efektif ${formatWeightUnit(e.sets[0].weight_kg, unit)} · `
               : ""}
             {e.measure === "seconds"

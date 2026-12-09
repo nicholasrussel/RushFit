@@ -11,7 +11,7 @@ import { saveWeight } from "./actions";
 import { CardioForm } from "./cardio-form";
 import { StrengthForm } from "./strength-form";
 
-type Kind = "cardio" | "gym" | "bodyweight";
+type Kind = "cardio" | "gym" | "bodyweight" | "mixed";
 
 /** Kalori butuh berat badan; selama profil belum punya, minta di sini. */
 function WeightPrompt({
@@ -88,6 +88,7 @@ export function DiaryForm({
   bodyweightExercises: Exercise[];
 }) {
   const [kind, setKind] = useState<Kind>(initialKind);
+  const mixedExercises = [...gymExercises, ...bodyweightExercises];
   const [weightKg, setWeightKg] = useState(profile.weight_kg);
   const [editingWeight, setEditingWeight] = useState(false);
   const weightCard = useRef<HTMLDivElement>(null);
@@ -109,6 +110,7 @@ export function DiaryForm({
           { value: "cardio", label: "Cardio" },
           { value: "gym", label: "Gym" },
           { value: "bodyweight", label: "Bodyweight" },
+          { value: "mixed", label: "Gym + BW" },
         ]}
       />
 
@@ -144,6 +146,9 @@ export function DiaryForm({
       </div>
       <div hidden={kind !== "bodyweight"}>
         <StrengthForm kind="bodyweight" exercises={bodyweightExercises} weightKg={weightKg} onWeightMissing={askWeight} unit={unit} />
+      </div>
+      <div hidden={kind !== "mixed"}>
+        <StrengthForm kind="mixed" exercises={mixedExercises} weightKg={weightKg} onWeightMissing={askWeight} unit={unit} />
       </div>
     </div>
   );

@@ -32,13 +32,13 @@ export default async function LangsungPage() {
 
         <div className="space-y-3">
           <p className="text-sm font-medium text-muted">Mulai tanpa template</p>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <Link
               href="/langsung/sesi?kind=gym"
               className="flex flex-col items-center gap-1 rounded-2xl border border-line bg-card py-5 text-sm font-medium text-ink hover:bg-card/80 transition-colors"
             >
               <span className="text-2xl">🏋️</span>
-              Gym / Beban
+              Gym
             </Link>
             <Link
               href="/langsung/sesi?kind=bodyweight"
@@ -46,6 +46,13 @@ export default async function LangsungPage() {
             >
               <span className="text-2xl">🤸</span>
               Bodyweight
+            </Link>
+            <Link
+              href="/langsung/sesi?kind=mixed"
+              className="flex flex-col items-center gap-1 rounded-2xl border border-line bg-card py-5 text-sm font-medium text-ink hover:bg-card/80 transition-colors"
+            >
+              <span className="text-2xl">💪</span>
+              Gym + BW
             </Link>
           </div>
         </div>

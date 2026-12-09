@@ -27,6 +27,7 @@ function buildLiveExercise(e: Exercise): LiveExercise {
     exercise_id: e.id,
     name: e.name,
     muscle_group: e.muscle_group,
+    kind: e.kind,
     measure: e.measure,
     use_extra: false,
     sets: [
@@ -52,6 +53,7 @@ function buildLiveExerciseFromTemplate(
     exercise_id: ex.exercise_id,
     name: ref?.name ?? ex.name,
     muscle_group: ref?.muscle_group ?? "",
+    kind: ref?.kind ?? "gym",
     measure: ex.measure,
     use_extra: false,
     sets: ex.sets.map((s) => ({
@@ -82,7 +84,7 @@ function LiveSessionInner() {
   // Initialise session and load exercises on mount
   useEffect(() => {
     const existing = loadLiveSession();
-    const kind = (existing?.kind ?? sp.get("kind") ?? "gym") as "gym" | "bodyweight";
+    const kind = (existing?.kind ?? sp.get("kind") ?? "gym") as "gym" | "bodyweight" | "mixed";
 
     // Load exercises for the kind
     fetch(`/api/go?path=/v1/exercises%3Fkind%3D${kind}`)
@@ -246,7 +248,7 @@ function LiveSessionInner() {
         <div className="mx-auto flex w-full max-w-md items-center justify-between">
           <div>
             <p className="text-xs text-muted">
-              {session.templateName ?? (kind === "gym" ? "Gym" : "Bodyweight")}
+              {session.templateName ?? (kind === "gym" ? "Gym" : kind === "mixed" ? "Gym + BW" : "Bodyweight")}
             </p>
             <p className="font-mono text-2xl font-semibold tabular-nums text-ink">
               {formatElapsed(elapsed)}

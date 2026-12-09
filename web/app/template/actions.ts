@@ -8,7 +8,7 @@ import type { Template, TemplateExercise } from "@/lib/template-types";
 
 export async function createTemplate(input: {
   name: string;
-  kind: "gym" | "bodyweight";
+  kind: "gym" | "bodyweight" | "mixed";
   exercises: TemplateExercise[];
 }): Promise<{ template: Template } | { error: string }> {
   const email = await currentEmail();

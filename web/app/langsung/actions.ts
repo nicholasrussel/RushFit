@@ -34,12 +34,15 @@ function buildSets(isGym: boolean, sets: LiveSet[]): SetPayload[] {
     });
 }
 
-function buildExercises(kind: "gym" | "bodyweight", exercises: LiveExercise[]): ExPayload[] {
+function buildExercises(kind: "gym" | "bodyweight" | "mixed", exercises: LiveExercise[]): ExPayload[] {
   return exercises
-    .map((e) => ({
-      exercise_id: e.exercise_id,
-      sets: buildSets(kind === "gym" || e.use_extra, e.sets),
-    }))
+    .map((e) => {
+      const exKind: "gym" | "bodyweight" = e.kind ?? (kind === "bodyweight" ? "bodyweight" : "gym");
+      return {
+        exercise_id: e.exercise_id,
+        sets: buildSets(exKind === "gym" || e.use_extra, e.sets),
+      };
+    })
     .filter((e) => e.sets.length > 0);
 }
 

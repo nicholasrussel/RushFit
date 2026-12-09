@@ -167,11 +167,11 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 
 	// ---- Title ----
 	pdf.SetFont("Helvetica", "B", 18)
-	setColor(pdf, 17, 24, 39)
+	pdf.SetTextColor(17, 24, 39)
 	pdf.Cell(contentW, 9, "Laporan Latihan Bulanan")
 	pdf.Ln(9)
 	pdf.SetFont("Helvetica", "", 10)
-	setColor(pdf, 107, 114, 128)
+	pdf.SetTextColor(107, 114, 128)
 	pdf.Cell(contentW, 6, fmt.Sprintf("%s %d  |  RushFit", mName, d.Year))
 	pdf.Ln(10)
 
@@ -188,33 +188,73 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 	drawStatBox(pdf, pMargin+2*(boxW+gap), startY, boxW, "Total Volume", volStr)
 	calStr := fmt.Sprintf("%.0f kkal", d.TotalCalories)
 	if d.TotalCalories == 0 {
-		calStr = "–"
+		calStr = "-"
 	}
 	drawStatBox(pdf, pMargin+3*(boxW+gap), startY, boxW, "Total Kalori", calStr)
 	pdf.SetY(startY + 20)
 	pdf.Ln(5)
 
-	// ---- Weekly volume chart ----
-	weekVols, weekLabels := computeWeeklyVolumes(d)
-	hasVol := false
-	for _, v := range weekVols {
-		if v > 0 {
-			hasVol = true
-			break
+	// ---- Volume charts: 1 mini chart per week, 2 per row ----
+	if len(d.VolumeByDay) > 0 {
+		sectionHeader(pdf, "Volume Latihan per Hari")
+
+		dayVolMap := map[string]float64{}
+		for _, dv := range d.VolumeByDay {
+			dayVolMap[dv.Date] = dv.VolumeKg
 		}
-	}
-	if hasVol {
-		sectionHeader(pdf, "Volume Latihan per Minggu")
-		drawWeeklyBarChart(pdf, pMargin, pdf.GetY(), contentW, 35, weekVols, weekLabels)
-		pdf.SetY(pdf.GetY() + 35 + 8) // chart + label space below
-		pdf.Ln(2)
+
+		const chartsPerRow = 2
+		chartW := (contentW - float64(chartsPerRow-1)*6) / float64(chartsPerRow)
+		const chartTitleH = 6.0
+		const chartH = 28.0
+		const labelH = 7.0 // space for day labels below chart
+		const rowTotalH = chartTitleH + chartH + labelH + 3
+
+		for i := 0; i < len(d.Weeks); i += chartsPerRow {
+			rowStartY := pdf.GetY()
+			// Check page break before drawing the row
+			if rowStartY+rowTotalH > 282 {
+				pdf.AddPage()
+				rowStartY = pMargin
+				pdf.SetY(rowStartY)
+			}
+
+			for col := 0; col < chartsPerRow && i+col < len(d.Weeks); col++ {
+				week := d.Weeks[i+col]
+				cx := pMargin + float64(col)*(chartW+6)
+
+				// Chart title
+				pdf.SetFont("Helvetica", "B", 8)
+				pdf.SetTextColor(55, 65, 81)
+				pdf.SetXY(cx, rowStartY)
+				pdf.CellFormat(chartW, chartTitleH,
+					fmt.Sprintf("Minggu %d  (%d – %d %s)", week.WeekNum, week.StartDay, week.EndDay, mName),
+					"", 0, "L", false, 0, "")
+
+				// Build daily volumes for this week
+				numDays := week.EndDay - week.StartDay + 1
+				dayVols := make([]float64, numDays)
+				dayLabels := make([]string, numDays)
+				for j := 0; j < numDays; j++ {
+					day := week.StartDay + j
+					date := fmt.Sprintf("%04d-%02d-%02d", d.Year, d.Month, day)
+					dayVols[j] = dayVolMap[date]
+					dayLabels[j] = fmt.Sprintf("%d", day)
+				}
+
+				drawDailyBarChart(pdf, cx, rowStartY+chartTitleH, chartW, chartH, dayVols, dayLabels)
+			}
+
+			pdf.SetY(rowStartY + rowTotalH)
+		}
+		pdf.Ln(4)
 	}
 
 	// ---- AI Insights ----
 	if d.Insights != "" {
 		sectionHeader(pdf, "Analisis AI")
 		pdf.SetFont("Helvetica", "", 9)
-		setColor(pdf, 55, 65, 81)
+		pdf.SetTextColor(55, 65, 81)
 		pdf.MultiCell(contentW, 5, d.Insights, "", "L", false)
 		pdf.Ln(4)
 	}
@@ -223,9 +263,9 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 	colW := (contentW - 6) / 2
 	topY := pdf.GetY()
 
-	// Left: semua latihan
 	xLeft := pMargin
 	xRight := pMargin + colW + 6
+
 	pdf.SetXY(xLeft, topY)
 	sectionHeaderAt(pdf, xLeft, colW, "Frekuensi Latihan")
 	for i, e := range d.AllExercises {
@@ -234,7 +274,6 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 	}
 	leftEndY := pdf.GetY()
 
-	// Right: peluang naik beban
 	pdf.SetXY(xRight, topY)
 	sectionHeaderAt(pdf, xRight, colW, "Peluang Naik Beban")
 	for i, o := range d.WeightOps {
@@ -257,7 +296,7 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 		}
 		// Week header bar
 		pdf.SetFillColor(229, 231, 235)
-		setColor(pdf, 55, 65, 81)
+		pdf.SetTextColor(55, 65, 81)
 		pdf.SetFont("Helvetica", "B", 9)
 		pdf.SetX(pMargin)
 		pdf.CellFormat(contentW, 6,
@@ -268,7 +307,7 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 		for _, w := range week.Workouts {
 			// Workout header
 			pdf.SetFont("Helvetica", "B", 9)
-			setColor(pdf, 17, 24, 39)
+			pdf.SetTextColor(17, 24, 39)
 			durStr := ""
 			if w.DurationMin > 0 {
 				durStr = fmt.Sprintf("  |  %d mnt", w.DurationMin)
@@ -300,10 +339,6 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 }
 
 // ---------- PDF helper functions ----------
-
-func setColor(pdf *fpdf.Fpdf, r, g, b int) {
-	pdf.SetTextColor(r, g, b)
-}
 
 func drawStatBox(pdf *fpdf.Fpdf, x, y, w float64, label, value string) {
 	pdf.SetDrawColor(229, 231, 235)
@@ -341,7 +376,6 @@ func sectionHeaderAt(pdf *fpdf.Fpdf, x, w float64, title string) {
 	pdf.Ln(3)
 }
 
-// drawTwoColRow renders one row in the two-column sections (exercise freq / weight ops).
 func drawTwoColRow(pdf *fpdf.Fpdf, x, w float64, left, right string, fill bool) {
 	leftW := w * 0.63
 	rightW := w * 0.37
@@ -356,65 +390,75 @@ func drawTwoColRow(pdf *fpdf.Fpdf, x, w float64, left, right string, fill bool) 
 	pdf.CellFormat(rightW, 5, right, "", 1, "R", fill, 0, "")
 }
 
-// drawExerciseTable renders exercises as a bordered table.
+// drawExerciseTable renders exercises as a table where each set is its own row.
+// Structure: exercise name header row → column header row → one row per set.
 func drawExerciseTable(pdf *fpdf.Fpdf, exercises []store.ReportExercise) {
-	nameW := 60.0
-	muscleW := 32.0
-	setsW := contentW - nameW - muscleW
-	rowH := 5.0
+	const (
+		setColW    = 15.0
+		repColW    = 55.0
+		weightColW = contentW - setColW - repColW // 110mm
+		rowH       = 5.0
+	)
 
-	// Header row
-	pdf.SetFillColor(243, 244, 246)
-	pdf.SetFont("Helvetica", "B", 7)
-	pdf.SetTextColor(107, 114, 128)
-	pdf.SetX(pMargin)
-	pdf.CellFormat(nameW, rowH, "Latihan", "B", 0, "L", true, 0, "")
-	pdf.CellFormat(muscleW, rowH, "Kelompok Otot", "B", 0, "L", true, 0, "")
-	pdf.CellFormat(setsW, rowH, "Detail Set", "B", 1, "L", true, 0, "")
-
-	// Data rows
-	pdf.SetFont("Helvetica", "", 8)
-	for i, ex := range exercises {
-		setStr := sanitizeText(formatSets(ex))
-		fill := i%2 == 1
-		if fill {
-			pdf.SetFillColor(249, 250, 251)
-		}
-		pdf.SetTextColor(17, 24, 39)
+	for _, ex := range exercises {
+		// Exercise name header (full-width, light blue background)
+		pdf.SetFillColor(219, 234, 254) // blue-100
+		pdf.SetFont("Helvetica", "B", 9)
+		pdf.SetTextColor(30, 58, 138) // blue-900
 		pdf.SetX(pMargin)
-		pdf.CellFormat(nameW, rowH, ex.Name, "B", 0, "L", fill, 0, "")
-		pdf.SetFont("Helvetica", "", 7)
-		pdf.SetTextColor(107, 114, 128)
-		pdf.CellFormat(muscleW, rowH, ex.MuscleGroup, "B", 0, "L", fill, 0, "")
-		pdf.SetFont("Helvetica", "", 8)
-		pdf.SetTextColor(55, 65, 81)
-		pdf.CellFormat(setsW, rowH, setStr, "B", 1, "L", fill, 0, "")
-	}
-	pdf.Ln(1)
-}
-
-// computeWeeklyVolumes aggregates DayVolume into per-week totals.
-func computeWeeklyVolumes(d *store.MonthlyReportData) ([]float64, []string) {
-	mName := monthNames[d.Month-1]
-	vols := make([]float64, len(d.Weeks))
-	labels := make([]string, len(d.Weeks))
-	for i, w := range d.Weeks {
-		labels[i] = fmt.Sprintf("Mgg %d\n%d-%d %s", w.WeekNum, w.StartDay, w.EndDay, mName[:3])
-	}
-	for _, dv := range d.VolumeByDay {
-		t, _ := time.Parse("2006-01-02", dv.Date)
-		day := t.Day()
-		idx := (day - 1) / 7
-		if idx >= len(vols) {
-			idx = len(vols) - 1
+		label := ex.Name
+		if ex.MuscleGroup != "" {
+			label += "  (" + ex.MuscleGroup + ")"
 		}
-		vols[idx] += dv.VolumeKg
+		pdf.CellFormat(contentW, rowH, "  "+label, "B", 1, "L", true, 0, "")
+
+		// Column header row
+		pdf.SetFillColor(243, 244, 246)
+		pdf.SetFont("Helvetica", "B", 7)
+		pdf.SetTextColor(107, 114, 128)
+		pdf.SetX(pMargin)
+		pdf.CellFormat(setColW, rowH-1, "Set", "B", 0, "C", true, 0, "")
+		pdf.CellFormat(repColW, rowH-1, "Repetisi / Waktu", "B", 0, "L", true, 0, "")
+		pdf.CellFormat(weightColW, rowH-1, "Beban", "B", 1, "L", true, 0, "")
+
+		// One row per set
+		pdf.SetFont("Helvetica", "", 8)
+		for i, s := range ex.Sets {
+			fill := i%2 == 1
+			if fill {
+				pdf.SetFillColor(249, 250, 251)
+			}
+			pdf.SetTextColor(17, 24, 39)
+			pdf.SetX(pMargin)
+
+			// Set number
+			pdf.CellFormat(setColW, rowH, fmt.Sprintf("%d", i+1), "B", 0, "C", fill, 0, "")
+
+			// Reps or seconds
+			var repStr string
+			if s.Measure == "seconds" {
+				repStr = fmt.Sprintf("%d detik", s.Reps)
+			} else {
+				repStr = fmt.Sprintf("%d rep", s.Reps)
+			}
+			pdf.CellFormat(repColW, rowH, repStr, "B", 0, "L", fill, 0, "")
+
+			// Beban
+			var weightStr string
+			if ex.Kind == "gym" && s.WeightKg > 0 {
+				weightStr = fmtWeight(s.WeightKg) + " kg"
+			} else if s.ExtraWeightKg != nil && *s.ExtraWeightKg > 0 {
+				weightStr = "+" + fmtWeight(*s.ExtraWeightKg) + " kg (ekstra)"
+			}
+			pdf.CellFormat(weightColW, rowH, weightStr, "B", 1, "L", fill, 0, "")
+		}
+		pdf.Ln(1)
 	}
-	return vols, labels
 }
 
-// drawWeeklyBarChart draws a bar chart with one bar per week.
-func drawWeeklyBarChart(pdf *fpdf.Fpdf, x, y, w, h float64, vols []float64, labels []string) {
+// drawDailyBarChart draws a bar chart showing volume for each day in a week.
+// Days with no workout get a dimmed label; days with workout get a blue bar.
+func drawDailyBarChart(pdf *fpdf.Fpdf, x, y, w, h float64, vols []float64, labels []string) {
 	n := len(vols)
 	if n == 0 {
 		return
@@ -425,21 +469,18 @@ func drawWeeklyBarChart(pdf *fpdf.Fpdf, x, y, w, h float64, vols []float64, labe
 			maxVol = v
 		}
 	}
-	if maxVol == 0 {
-		return
-	}
 
-	gap := 8.0
-	barW := (w - float64(n-1)*gap) / float64(n)
+	slotW := w / float64(n)
+	barW := slotW * 0.6
 
 	// Baseline
 	pdf.SetDrawColor(229, 231, 235)
 	pdf.Line(x, y+h, x+w, y+h)
 
 	for i, v := range vols {
-		bx := x + float64(i)*(barW+gap)
+		bx := x + float64(i)*slotW + (slotW-barW)/2
 
-		if v > 0 {
+		if v > 0 && maxVol > 0 {
 			bh := (v / maxVol) * h
 
 			// Bar
@@ -447,29 +488,22 @@ func drawWeeklyBarChart(pdf *fpdf.Fpdf, x, y, w, h float64, vols []float64, labe
 			pdf.Rect(bx, y+h-bh, barW, bh, "F")
 
 			// Volume label above bar
-			volLabel := fmtVol(v)
-			pdf.SetFont("Helvetica", "", 6)
+			pdf.SetFont("Helvetica", "", 5)
 			pdf.SetTextColor(107, 114, 128)
-			pdf.SetXY(bx, y+h-bh-5)
-			pdf.CellFormat(barW, 4, volLabel, "", 0, "C", false, 0, "")
-		} else {
-			// Empty bar placeholder (light gray)
-			pdf.SetFillColor(229, 231, 235)
-			pdf.Rect(bx, y+h-1, barW, 1, "F")
+			pdf.SetXY(bx, y+h-bh-4)
+			pdf.CellFormat(barW, 3, fmtVol(v), "", 0, "C", false, 0, "")
 		}
 
-		// Week label below baseline (two lines: "Mgg 1" and "1-7 Jan")
-		parts := strings.SplitN(labels[i], "\n", 2)
-		pdf.SetFont("Helvetica", "B", 7)
-		pdf.SetTextColor(55, 65, 81)
-		pdf.SetXY(bx, y+h+2)
-		pdf.CellFormat(barW, 4, parts[0], "", 0, "C", false, 0, "")
-		if len(parts) > 1 {
+		// Day label below baseline
+		if v > 0 {
+			pdf.SetFont("Helvetica", "B", 6)
+			pdf.SetTextColor(55, 65, 81)
+		} else {
 			pdf.SetFont("Helvetica", "", 6)
-			pdf.SetTextColor(156, 163, 175)
-			pdf.SetXY(bx, y+h+6)
-			pdf.CellFormat(barW, 3, parts[1], "", 0, "C", false, 0, "")
+			pdf.SetTextColor(200, 200, 200)
 		}
+		pdf.SetXY(bx, y+h+1)
+		pdf.CellFormat(barW, 4, labels[i], "", 0, "C", false, 0, "")
 	}
 }
 

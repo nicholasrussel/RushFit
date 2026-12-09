@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tripleboys27/rushfit/api/internal/store"
@@ -31,12 +33,12 @@ type workoutPattern struct {
 var allMuscleGroups = []string{"Dada", "Punggung", "Bahu", "Lengan", "Kaki", "Perut", "Betis"}
 
 func (s *Server) analyzePattern(ctx context.Context, userID string) (*workoutPattern, error) {
-	// Total sesi dalam 4 minggu terakhir
+	// Total sesi dalam 4 minggu terakhir (termasuk mixed)
 	var total int
 	if err := s.db.QueryRow(ctx, `
 		SELECT COUNT(*) FROM workouts
 		WHERE user_id = $1::uuid
-		  AND kind IN ('gym','bodyweight')
+		  AND kind IN ('gym','bodyweight','mixed')
 		  AND started_at >= now() - interval '28 days'
 	`, userID).Scan(&total); err != nil {
 		return nil, err
@@ -49,7 +51,7 @@ func (s *Server) analyzePattern(ctx context.Context, userID string) (*workoutPat
 		JOIN workout_exercises we ON we.workout_id = w.id
 		JOIN exercises e ON e.id = we.exercise_id
 		WHERE w.user_id = $1::uuid
-		  AND w.kind IN ('gym','bodyweight')
+		  AND w.kind IN ('gym','bodyweight','mixed')
 		  AND w.started_at >= now() - interval '28 days'
 		GROUP BY e.muscle_group
 		ORDER BY session_count DESC
@@ -117,83 +119,124 @@ func patternToPrompt(p *workoutPattern) string {
 	return buf.String()
 }
 
-// ========== Claude API call ==========
+// ========== Gemini API call ==========
 
-type claudeMsg struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
+var geminiHTTP = &http.Client{Timeout: 30 * time.Second}
 
-type claudeReq struct {
-	Model     string      `json:"model"`
-	MaxTokens int         `json:"max_tokens"`
-	Messages  []claudeMsg `json:"messages"`
-}
-
-type claudeResp struct {
-	Content []struct {
-		Text string `json:"text"`
-	} `json:"content"`
-	Error *struct {
-		Message string `json:"message"`
-	} `json:"error,omitempty"`
-}
-
-func callClaude(ctx context.Context, prompt string) ([]string, error) {
-	apiKey := os.Getenv("ANTHROPIC_API_KEY")
+func callGemini(ctx context.Context, prompt string) ([]string, error) {
+	apiKey := os.Getenv("GEMINI_API_KEY")
 	if apiKey == "" {
-		return nil, fmt.Errorf("ANTHROPIC_API_KEY tidak diset")
+		return nil, fmt.Errorf("GEMINI_API_KEY tidak diset")
+	}
+	model := os.Getenv("LLM_MODEL")
+	if model == "" {
+		model = "gemini-3.1-flash-lite"
 	}
 
-	body, err := json.Marshal(claudeReq{
-		Model:     "claude-haiku-5-5",
-		MaxTokens: 512,
-		Messages:  []claudeMsg{{Role: "user", Content: prompt}},
+	apiURL := fmt.Sprintf(
+		"https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", model,
+	)
+	body, err := json.Marshal(map[string]any{
+		"contents": []map[string]any{
+			{"parts": []map[string]any{{"text": prompt}}},
+		},
+		"generationConfig": map[string]any{
+			"temperature":     0.3,
+			"maxOutputTokens": 512,
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"https://api.anthropic.com/v1/messages", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
+	const maxRetries = 3
+	var (
+		resp    *http.Response
+		lastErr error
+	)
+	for attempt := range maxRetries {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * time.Second):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-goog-api-key", apiKey)
+		resp, err = geminiHTTP.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == 429 {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			lastErr = fmt.Errorf("gemini: status %d", resp.StatusCode)
+			continue
+		}
+		break
 	}
-	req.Header.Set("x-api-key", apiKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
-	req.Header.Set("content-type", "application/json")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
+	if resp == nil {
+		return nil, lastErr
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("gemini: status %d — %s", resp.StatusCode, string(raw))
 	}
 
-	var cr claudeResp
-	if err := json.Unmarshal(raw, &cr); err != nil {
-		return nil, fmt.Errorf("parse claude response: %w", err)
+	var gr struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
 	}
-	if cr.Error != nil {
-		return nil, fmt.Errorf("claude: %s", cr.Error.Message)
+	if err := json.NewDecoder(resp.Body).Decode(&gr); err != nil {
+		return nil, fmt.Errorf("gemini: decode response: %w", err)
 	}
-	if len(cr.Content) == 0 {
-		return nil, fmt.Errorf("respons claude kosong")
+	if len(gr.Candidates) == 0 || len(gr.Candidates[0].Content.Parts) == 0 {
+		return nil, fmt.Errorf("gemini: respons kosong")
 	}
 
-	text := cr.Content[0].Text
+	text := stripGeminiFence(gr.Candidates[0].Content.Parts[0].Text)
 	var recs []string
 	if err := json.Unmarshal([]byte(text), &recs); err != nil {
-		return nil, fmt.Errorf("parse saran JSON: %w (resp: %s)", err, text)
+		return nil, fmt.Errorf("gemini: parse saran JSON: %w (resp: %.200s)", err, text)
 	}
 	if len(recs) == 0 {
-		return nil, fmt.Errorf("tidak ada saran yang dihasilkan")
+		return nil, fmt.Errorf("gemini: tidak ada saran yang dihasilkan")
 	}
 	return recs, nil
+}
+
+// stripGeminiFence removes markdown code fences that Gemini sometimes adds.
+func stripGeminiFence(s string) string {
+	s = strings.TrimSpace(s)
+	for _, fence := range []string{"```json", "```JSON", "```"} {
+		if strings.HasPrefix(s, fence) {
+			s = strings.TrimPrefix(s, fence)
+			if idx := strings.LastIndex(s, "```"); idx != -1 {
+				s = s[:idx]
+			}
+			return strings.TrimSpace(s)
+		}
+	}
+	// Fallback: ekstrak array JSON dari teks
+	start := strings.Index(s, "[")
+	end := strings.LastIndex(s, "]")
+	if start != -1 && end > start {
+		return s[start : end+1]
+	}
+	return s
 }
 
 // ========== Handlers ==========
@@ -284,7 +327,7 @@ func (s *Server) generateAndStore(ctx context.Context, userID string) error {
 	}
 
 	prompt := patternToPrompt(pattern)
-	recs, err := callClaude(ctx, prompt)
+	recs, err := callGemini(ctx, prompt)
 	if err != nil {
 		return err
 	}

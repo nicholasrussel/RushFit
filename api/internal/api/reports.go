@@ -39,11 +39,9 @@ func (s *Server) getMonthlyReportPDF(c *gin.Context) {
 		return
 	}
 
-	// Generate AI insights
-	insights, err := buildInsightsPrompt(data)
-	if err == nil {
-		text, gerr := callGeminiText(c.Request.Context(), insights, 800)
-		if gerr == nil {
+	// Generate AI insights (best-effort; PDF tetap dibuat walau gagal)
+	if prompt := buildInsightsPrompt(data); prompt != "" {
+		if text, gerr := callGeminiText(c.Request.Context(), prompt, 800); gerr == nil {
 			data.Insights = sanitizeText(strings.TrimSpace(text))
 		}
 	}
@@ -83,9 +81,9 @@ func parseYearMonth(c *gin.Context) (int, int, bool) {
 	return year, month, true
 }
 
-func buildInsightsPrompt(d *store.MonthlyReportData) (string, error) {
+func buildInsightsPrompt(d *store.MonthlyReportData) string {
 	if d.TotalSessions == 0 {
-		return "", fmt.Errorf("no data")
+		return ""
 	}
 	mName := monthNames[d.Month-1]
 	var sb strings.Builder
@@ -93,35 +91,47 @@ func buildInsightsPrompt(d *store.MonthlyReportData) (string, error) {
 	sb.WriteString(fmt.Sprintf("Data:\n- Total sesi: %d (rata-rata %.1f/minggu)\n",
 		d.TotalSessions, float64(d.TotalSessions)/4.0))
 	sb.WriteString(fmt.Sprintf("- Total durasi: %d menit\n", d.TotalDurationMin))
+	if d.TotalCalories > 0 {
+		sb.WriteString(fmt.Sprintf("- Total kalori: %.0f kkal\n", d.TotalCalories))
+	}
 	if d.TotalVolumeKg > 0 {
 		sb.WriteString(fmt.Sprintf("- Total volume: %.0f kg\n", d.TotalVolumeKg))
 	}
-	if len(d.TopExercises) > 0 {
-		sb.WriteString("- Latihan terbanyak: ")
-		parts := make([]string, 0, len(d.TopExercises))
-		for _, e := range d.TopExercises {
+	if len(d.AllExercises) > 0 {
+		top := d.AllExercises
+		if len(top) > 5 {
+			top = top[:5]
+		}
+		parts := make([]string, 0, len(top))
+		for _, e := range top {
 			parts = append(parts, fmt.Sprintf("%s (%dx)", e.Name, e.Count))
 		}
-		sb.WriteString(strings.Join(parts, ", ") + "\n")
+		sb.WriteString("- Latihan terbanyak: " + strings.Join(parts, ", ") + "\n")
 	}
-	if len(d.LeastExercises) > 0 {
-		sb.WriteString("- Latihan paling jarang: ")
-		parts := make([]string, 0, len(d.LeastExercises))
-		for _, e := range d.LeastExercises {
+	if len(d.AllExercises) > 5 {
+		last := d.AllExercises[len(d.AllExercises)-3:]
+		if len(d.AllExercises)-3 < 5 {
+			last = d.AllExercises[5:]
+		}
+		parts := make([]string, 0, len(last))
+		for _, e := range last {
 			parts = append(parts, fmt.Sprintf("%s (%dx)", e.Name, e.Count))
 		}
-		sb.WriteString(strings.Join(parts, ", ") + "\n")
+		sb.WriteString("- Latihan paling jarang: " + strings.Join(parts, ", ") + "\n")
 	}
 	if len(d.WeightOps) > 0 {
-		sb.WriteString("- Potensi naik beban: ")
-		parts := make([]string, 0, len(d.WeightOps))
-		for _, o := range d.WeightOps {
+		top := d.WeightOps
+		if len(top) > 5 {
+			top = top[:5]
+		}
+		parts := make([]string, 0, len(top))
+		for _, o := range top {
 			parts = append(parts, fmt.Sprintf("%s (%.1f -> %.1f kg)", o.Exercise, o.CurrentMax, o.Suggested))
 		}
-		sb.WriteString(strings.Join(parts, ", ") + "\n")
+		sb.WriteString("- Potensi naik beban: " + strings.Join(parts, ", ") + "\n")
 	}
 	sb.WriteString("\nTulis 2-3 paragraf ringkas dalam Bahasa Indonesia: (1) ringkasan pencapaian, (2) analisis pola latihan, (3) rekomendasi bulan depan. Gunakan hanya huruf dan tanda baca biasa, tanpa tanda bintang, poin, atau format lain.")
-	return sb.String(), nil
+	return sb.String()
 }
 
 // sanitizeText removes non-Latin-1 characters for PDF compatibility.
@@ -144,7 +154,6 @@ func sanitizeText(s string) string {
 const (
 	pMargin  = 15.0
 	pageW    = 210.0
-	pageH    = 297.0
 	contentW = pageW - 2*pMargin
 )
 
@@ -158,65 +167,82 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 
 	// ---- Title ----
 	pdf.SetFont("Helvetica", "B", 18)
-	pdf.SetTextColor(17, 24, 39)
+	setColor(pdf, 17, 24, 39)
 	pdf.Cell(contentW, 9, "Laporan Latihan Bulanan")
 	pdf.Ln(9)
 	pdf.SetFont("Helvetica", "", 10)
-	pdf.SetTextColor(107, 114, 128)
+	setColor(pdf, 107, 114, 128)
 	pdf.Cell(contentW, 6, fmt.Sprintf("%s %d  |  RushFit", mName, d.Year))
 	pdf.Ln(10)
 
-	// ---- Summary stats (3 boxes) ----
-	boxW := (contentW - 8) / 3
-	drawStatBox(pdf, pMargin, pdf.GetY(), boxW, "Total Sesi", fmt.Sprintf("%d", d.TotalSessions))
-	drawStatBox(pdf, pMargin+boxW+4, pdf.GetY(), boxW, "Total Durasi", fmt.Sprintf("%d mnt", d.TotalDurationMin))
+	// ---- Summary stats (4 boxes) ----
+	gap := 4.0
+	boxW := (contentW - 3*gap) / 4
+	startY := pdf.GetY()
+	drawStatBox(pdf, pMargin, startY, boxW, "Total Sesi", fmt.Sprintf("%d", d.TotalSessions))
+	drawStatBox(pdf, pMargin+boxW+gap, startY, boxW, "Total Durasi", fmt.Sprintf("%d mnt", d.TotalDurationMin))
 	volStr := fmt.Sprintf("%.1f ton", d.TotalVolumeKg/1000)
 	if d.TotalVolumeKg < 1000 {
 		volStr = fmt.Sprintf("%.0f kg", d.TotalVolumeKg)
 	}
-	drawStatBox(pdf, pMargin+2*(boxW+4), pdf.GetY(), boxW, "Total Volume", volStr)
-	pdf.SetY(pdf.GetY() + 20)
-	pdf.Ln(4)
+	drawStatBox(pdf, pMargin+2*(boxW+gap), startY, boxW, "Total Volume", volStr)
+	calStr := fmt.Sprintf("%.0f kkal", d.TotalCalories)
+	if d.TotalCalories == 0 {
+		calStr = "–"
+	}
+	drawStatBox(pdf, pMargin+3*(boxW+gap), startY, boxW, "Total Kalori", calStr)
+	pdf.SetY(startY + 20)
+	pdf.Ln(5)
 
-	// ---- Volume chart ----
-	if len(d.VolumeByDay) > 0 {
-		sectionHeader(pdf, "Intensitas Latihan (Volume per Hari)")
-		drawBarChart(pdf, pMargin, pdf.GetY(), contentW, 28, d.VolumeByDay)
-		pdf.SetY(pdf.GetY() + 28)
-		pdf.SetFont("Helvetica", "", 7)
-		pdf.SetTextColor(156, 163, 175)
-		pdf.Cell(contentW, 4, "Volume (kg) = beban x repetisi untuk latihan gym")
-		pdf.Ln(8)
+	// ---- Weekly volume chart ----
+	weekVols, weekLabels := computeWeeklyVolumes(d)
+	hasVol := false
+	for _, v := range weekVols {
+		if v > 0 {
+			hasVol = true
+			break
+		}
+	}
+	if hasVol {
+		sectionHeader(pdf, "Volume Latihan per Minggu")
+		drawWeeklyBarChart(pdf, pMargin, pdf.GetY(), contentW, 35, weekVols, weekLabels)
+		pdf.SetY(pdf.GetY() + 35 + 8) // chart + label space below
+		pdf.Ln(2)
 	}
 
 	// ---- AI Insights ----
 	if d.Insights != "" {
 		sectionHeader(pdf, "Analisis AI")
 		pdf.SetFont("Helvetica", "", 9)
-		pdf.SetTextColor(55, 65, 81)
+		setColor(pdf, 55, 65, 81)
 		pdf.MultiCell(contentW, 5, d.Insights, "", "L", false)
 		pdf.Ln(4)
 	}
 
-	// ---- Two-column: exercise stats + weight opportunities ----
+	// ---- Two-column: exercise frequency + weight opportunities ----
 	colW := (contentW - 6) / 2
 	topY := pdf.GetY()
 
-	// Left: top exercises
-	pdf.SetXY(pMargin, topY)
-	sectionHeaderAt(pdf, pMargin, colW, "Latihan Terbanyak")
-	for _, e := range d.TopExercises {
-		drawTableRow(pdf, pMargin, colW, e.Name, fmt.Sprintf("%dx", e.Count))
+	// Left: semua latihan
+	xLeft := pMargin
+	xRight := pMargin + colW + 6
+	pdf.SetXY(xLeft, topY)
+	sectionHeaderAt(pdf, xLeft, colW, "Frekuensi Latihan")
+	for i, e := range d.AllExercises {
+		fill := i%2 == 0
+		drawTwoColRow(pdf, xLeft, colW, e.Name, fmt.Sprintf("%dx", e.Count), fill)
 	}
 	leftEndY := pdf.GetY()
 
-	// Right: weight opportunities
-	pdf.SetXY(pMargin+colW+6, topY)
-	sectionHeaderAt(pdf, pMargin+colW+6, colW, "Peluang Naik Beban")
-	for _, o := range d.WeightOps {
-		drawTableRow(pdf, pMargin+colW+6, colW,
+	// Right: peluang naik beban
+	pdf.SetXY(xRight, topY)
+	sectionHeaderAt(pdf, xRight, colW, "Peluang Naik Beban")
+	for i, o := range d.WeightOps {
+		fill := i%2 == 0
+		drawTwoColRow(pdf, xRight, colW,
 			o.Exercise,
-			fmt.Sprintf("%s -> %s kg", fmtWeight(o.CurrentMax), fmtWeight(o.Suggested)))
+			fmt.Sprintf("%s -> %s kg", fmtWeight(o.CurrentMax), fmtWeight(o.Suggested)),
+			fill)
 	}
 	rightEndY := pdf.GetY()
 
@@ -230,38 +256,38 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 			continue
 		}
 		// Week header bar
-		pdf.SetFillColor(243, 244, 246)
-		pdf.SetTextColor(55, 65, 81)
+		pdf.SetFillColor(229, 231, 235)
+		setColor(pdf, 55, 65, 81)
 		pdf.SetFont("Helvetica", "B", 9)
 		pdf.SetX(pMargin)
 		pdf.CellFormat(contentW, 6,
 			fmt.Sprintf("  Minggu %d  |  %d - %d %s", week.WeekNum, week.StartDay, week.EndDay, mName),
 			"", 1, "L", true, 0, "")
-		pdf.Ln(1)
+		pdf.Ln(2)
 
 		for _, w := range week.Workouts {
 			// Workout header
 			pdf.SetFont("Helvetica", "B", 9)
-			pdf.SetTextColor(17, 24, 39)
+			setColor(pdf, 17, 24, 39)
 			durStr := ""
 			if w.DurationMin > 0 {
 				durStr = fmt.Sprintf("  |  %d mnt", w.DurationMin)
 			}
+			calStr := ""
+			if w.CaloriesEst > 0 {
+				calStr = fmt.Sprintf("  |  %.0f kkal", w.CaloriesEst)
+			}
 			kindLabel := map[string]string{"gym": "Gym", "bodyweight": "Bodyweight", "mixed": "Gym+BW"}[w.Kind]
 			day := w.Date[8:]
 			pdf.SetX(pMargin + 2)
-			pdf.Cell(contentW-2, 5, fmt.Sprintf("%s, %s %s  |  %s%s", w.Weekday, day, mName, kindLabel, durStr))
+			pdf.Cell(contentW-2, 5,
+				fmt.Sprintf("%s, %s %s  |  %s%s%s", w.Weekday, day, mName, kindLabel, durStr, calStr))
 			pdf.Ln(5)
 
-			for _, ex := range w.Exercises {
-				sets := formatSets(ex)
-				line := fmt.Sprintf("    %s (%s): %s", ex.Name, ex.MuscleGroup, sets)
-				pdf.SetFont("Helvetica", "", 8)
-				pdf.SetTextColor(75, 85, 99)
-				pdf.SetX(pMargin + 4)
-				pdf.MultiCell(contentW-4, 4, sanitizeText(line), "", "L", false)
+			if len(w.Exercises) > 0 {
+				drawExerciseTable(pdf, w.Exercises)
 			}
-			pdf.Ln(1)
+			pdf.Ln(3)
 		}
 		pdf.Ln(2)
 	}
@@ -273,7 +299,12 @@ func buildPDF(d *store.MonthlyReportData) (*bytes.Buffer, error) {
 	return &buf, nil
 }
 
-// drawStatBox draws a labeled stat box at (x, y) with the current PDF Y kept for the row.
+// ---------- PDF helper functions ----------
+
+func setColor(pdf *fpdf.Fpdf, r, g, b int) {
+	pdf.SetTextColor(r, g, b)
+}
+
 func drawStatBox(pdf *fpdf.Fpdf, x, y, w float64, label, value string) {
 	pdf.SetDrawColor(229, 231, 235)
 	pdf.SetFillColor(249, 250, 251)
@@ -282,7 +313,7 @@ func drawStatBox(pdf *fpdf.Fpdf, x, y, w float64, label, value string) {
 	pdf.SetTextColor(107, 114, 128)
 	pdf.SetXY(x+2, y+2)
 	pdf.Cell(w-4, 4, label)
-	pdf.SetFont("Helvetica", "B", 13)
+	pdf.SetFont("Helvetica", "B", 12)
 	pdf.SetTextColor(17, 24, 39)
 	pdf.SetXY(x+2, y+7)
 	pdf.Cell(w-4, 8, value)
@@ -310,53 +341,143 @@ func sectionHeaderAt(pdf *fpdf.Fpdf, x, w float64, title string) {
 	pdf.Ln(3)
 }
 
-func drawTableRow(pdf *fpdf.Fpdf, x, w float64, left, right string) {
+// drawTwoColRow renders one row in the two-column sections (exercise freq / weight ops).
+func drawTwoColRow(pdf *fpdf.Fpdf, x, w float64, left, right string, fill bool) {
+	leftW := w * 0.63
+	rightW := w * 0.37
+	if fill {
+		pdf.SetFillColor(249, 250, 251)
+	}
 	pdf.SetFont("Helvetica", "", 8)
 	pdf.SetTextColor(55, 65, 81)
-	leftW := w * 0.65
-	rightW := w * 0.35
 	pdf.SetX(x)
-	pdf.Cell(leftW, 5, left)
+	pdf.CellFormat(leftW, 5, left, "", 0, "L", fill, 0, "")
 	pdf.SetFont("Helvetica", "B", 8)
-	pdf.SetX(x + leftW)
-	pdf.Cell(rightW, 5, right)
-	pdf.Ln(5)
+	pdf.CellFormat(rightW, 5, right, "", 1, "R", fill, 0, "")
 }
 
-func drawBarChart(pdf *fpdf.Fpdf, x, y, w, h float64, data []store.DayVolume) {
-	if len(data) == 0 {
+// drawExerciseTable renders exercises as a bordered table.
+func drawExerciseTable(pdf *fpdf.Fpdf, exercises []store.ReportExercise) {
+	nameW := 60.0
+	muscleW := 32.0
+	setsW := contentW - nameW - muscleW
+	rowH := 5.0
+
+	// Header row
+	pdf.SetFillColor(243, 244, 246)
+	pdf.SetFont("Helvetica", "B", 7)
+	pdf.SetTextColor(107, 114, 128)
+	pdf.SetX(pMargin)
+	pdf.CellFormat(nameW, rowH, "Latihan", "B", 0, "L", true, 0, "")
+	pdf.CellFormat(muscleW, rowH, "Kelompok Otot", "B", 0, "L", true, 0, "")
+	pdf.CellFormat(setsW, rowH, "Detail Set", "B", 1, "L", true, 0, "")
+
+	// Data rows
+	pdf.SetFont("Helvetica", "", 8)
+	for i, ex := range exercises {
+		setStr := sanitizeText(formatSets(ex))
+		fill := i%2 == 1
+		if fill {
+			pdf.SetFillColor(249, 250, 251)
+		}
+		pdf.SetTextColor(17, 24, 39)
+		pdf.SetX(pMargin)
+		pdf.CellFormat(nameW, rowH, ex.Name, "B", 0, "L", fill, 0, "")
+		pdf.SetFont("Helvetica", "", 7)
+		pdf.SetTextColor(107, 114, 128)
+		pdf.CellFormat(muscleW, rowH, ex.MuscleGroup, "B", 0, "L", fill, 0, "")
+		pdf.SetFont("Helvetica", "", 8)
+		pdf.SetTextColor(55, 65, 81)
+		pdf.CellFormat(setsW, rowH, setStr, "B", 1, "L", fill, 0, "")
+	}
+	pdf.Ln(1)
+}
+
+// computeWeeklyVolumes aggregates DayVolume into per-week totals.
+func computeWeeklyVolumes(d *store.MonthlyReportData) ([]float64, []string) {
+	mName := monthNames[d.Month-1]
+	vols := make([]float64, len(d.Weeks))
+	labels := make([]string, len(d.Weeks))
+	for i, w := range d.Weeks {
+		labels[i] = fmt.Sprintf("Mgg %d\n%d-%d %s", w.WeekNum, w.StartDay, w.EndDay, mName[:3])
+	}
+	for _, dv := range d.VolumeByDay {
+		t, _ := time.Parse("2006-01-02", dv.Date)
+		day := t.Day()
+		idx := (day - 1) / 7
+		if idx >= len(vols) {
+			idx = len(vols) - 1
+		}
+		vols[idx] += dv.VolumeKg
+	}
+	return vols, labels
+}
+
+// drawWeeklyBarChart draws a bar chart with one bar per week.
+func drawWeeklyBarChart(pdf *fpdf.Fpdf, x, y, w, h float64, vols []float64, labels []string) {
+	n := len(vols)
+	if n == 0 {
 		return
 	}
 	maxVol := 0.0
-	for _, d := range data {
-		if d.VolumeKg > maxVol {
-			maxVol = d.VolumeKg
+	for _, v := range vols {
+		if v > maxVol {
+			maxVol = v
 		}
 	}
 	if maxVol == 0 {
 		return
 	}
 
-	n := float64(len(data))
-	barW := (w - (n-1)*1.5) / n
-	if barW < 1 {
-		barW = 1
-	}
+	gap := 8.0
+	barW := (w - float64(n-1)*gap) / float64(n)
 
-	// Draw baseline
+	// Baseline
 	pdf.SetDrawColor(229, 231, 235)
 	pdf.Line(x, y+h, x+w, y+h)
 
-	// Draw bars
-	pdf.SetFillColor(37, 99, 235)
-	for i, d := range data {
-		if d.VolumeKg == 0 {
-			continue
+	for i, v := range vols {
+		bx := x + float64(i)*(barW+gap)
+
+		if v > 0 {
+			bh := (v / maxVol) * h
+
+			// Bar
+			pdf.SetFillColor(37, 99, 235)
+			pdf.Rect(bx, y+h-bh, barW, bh, "F")
+
+			// Volume label above bar
+			volLabel := fmtVol(v)
+			pdf.SetFont("Helvetica", "", 6)
+			pdf.SetTextColor(107, 114, 128)
+			pdf.SetXY(bx, y+h-bh-5)
+			pdf.CellFormat(barW, 4, volLabel, "", 0, "C", false, 0, "")
+		} else {
+			// Empty bar placeholder (light gray)
+			pdf.SetFillColor(229, 231, 235)
+			pdf.Rect(bx, y+h-1, barW, 1, "F")
 		}
-		bh := (d.VolumeKg / maxVol) * h
-		bx := x + float64(i)*(barW+1.5)
-		pdf.Rect(bx, y+h-bh, barW, bh, "F")
+
+		// Week label below baseline (two lines: "Mgg 1" and "1-7 Jan")
+		parts := strings.SplitN(labels[i], "\n", 2)
+		pdf.SetFont("Helvetica", "B", 7)
+		pdf.SetTextColor(55, 65, 81)
+		pdf.SetXY(bx, y+h+2)
+		pdf.CellFormat(barW, 4, parts[0], "", 0, "C", false, 0, "")
+		if len(parts) > 1 {
+			pdf.SetFont("Helvetica", "", 6)
+			pdf.SetTextColor(156, 163, 175)
+			pdf.SetXY(bx, y+h+6)
+			pdf.CellFormat(barW, 3, parts[1], "", 0, "C", false, 0, "")
+		}
 	}
+}
+
+func fmtVol(kg float64) string {
+	if kg >= 1000 {
+		return fmt.Sprintf("%.1ft", kg/1000)
+	}
+	return fmt.Sprintf("%.0fkg", kg)
 }
 
 func formatSets(ex store.ReportExercise) string {

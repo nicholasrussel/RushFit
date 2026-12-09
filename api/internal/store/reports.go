@@ -12,7 +12,7 @@ import (
 type ReportSet struct {
 	WeightKg      float64  `json:"weight_kg"`
 	Reps          int      `json:"reps"`
-	Measure       string   `json:"measure"` // "reps" or "seconds"
+	Measure       string   `json:"measure"`
 	ExtraWeightKg *float64 `json:"extra_weight_kg,omitempty"`
 }
 
@@ -25,10 +25,11 @@ type ReportExercise struct {
 
 type ReportWorkout struct {
 	ID          string           `json:"id"`
-	Date        string           `json:"date"`    // "2026-12-03"
-	Weekday     string           `json:"weekday"` // "Rabu"
+	Date        string           `json:"date"`
+	Weekday     string           `json:"weekday"`
 	Kind        string           `json:"kind"`
 	DurationMin int              `json:"duration_min"`
+	CaloriesEst float64          `json:"calories_est"`
 	Exercises   []ReportExercise `json:"exercises"`
 }
 
@@ -62,9 +63,9 @@ type MonthlyReportData struct {
 	TotalSessions    int                 `json:"total_sessions"`
 	TotalDurationMin int                 `json:"total_duration_min"`
 	TotalVolumeKg    float64             `json:"total_volume_kg"`
+	TotalCalories    float64             `json:"total_calories"`
 	Weeks            []ReportWeek        `json:"weeks"`
-	TopExercises     []ExerciseStat      `json:"top_exercises"`
-	LeastExercises   []ExerciseStat      `json:"least_exercises"`
+	AllExercises     []ExerciseStat      `json:"all_exercises"` // semua latihan, urut frekuensi DESC
 	VolumeByDay      []DayVolume         `json:"volume_by_day"`
 	WeightOps        []WeightOpportunity `json:"weight_opportunities"`
 	Insights         string              `json:"insights"`
@@ -80,7 +81,9 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 	// ---- Main query: workouts + exercises + sets ----
 	rows, err := db.Query(ctx, `
 		SELECT
-			w.id, w.started_at, w.kind, COALESCE(w.duration_sec, 0),
+			w.id, w.started_at, w.kind,
+			COALESCE(w.duration_sec, 0),
+			COALESCE(w.calories_est, 0)::float8,
 			we.id,
 			e.name, e.muscle_group, e.kind, e.measure,
 			s.weight_kg::float8, s.reps, s.extra_weight_kg::float8
@@ -105,6 +108,7 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 	type pWorkout struct {
 		ID, Date, Weekday, Kind string
 		DurationMin             int
+		CaloriesEst             float64
 		Exercises               []*pExercise
 	}
 
@@ -118,10 +122,10 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 			wid, wKind, weID, eName, eMG, eKind, eMeasure string
 			startedAt                                      time.Time
 			durSec, reps                                   int
-			weightKg                                       float64
+			calEst, weightKg                               float64
 			extraKg                                        *float64
 		)
-		if err := rows.Scan(&wid, &startedAt, &wKind, &durSec, &weID,
+		if err := rows.Scan(&wid, &startedAt, &wKind, &durSec, &calEst, &weID,
 			&eName, &eMG, &eKind, &eMeasure, &weightKg, &reps, &extraKg); err != nil {
 			return nil, err
 		}
@@ -133,6 +137,7 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 				Weekday:     weekdayID[startedAt.UTC().Weekday()],
 				Kind:        wKind,
 				DurationMin: durSec / 60,
+				CaloriesEst: calEst,
 			}
 			pWorkouts = append(pWorkouts, cw)
 			curWID = wid
@@ -170,10 +175,10 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 
 	totalDur := 0
 	totalVol := 0.0
+	totalCal := 0.0
 	dayVolMap := map[string]*DayVolume{}
 
 	for _, pw := range pWorkouts {
-		// Volume for this workout
 		vol := 0.0
 		for _, pe := range pw.Exercises {
 			if pe.Measure == "seconds" {
@@ -189,6 +194,7 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 		}
 		totalVol += vol
 		totalDur += pw.DurationMin
+		totalCal += pw.CaloriesEst
 
 		dv, ok := dayVolMap[pw.Date]
 		if !ok {
@@ -198,7 +204,6 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 		dv.VolumeKg += vol
 		dv.DurationMin += pw.DurationMin
 
-		// Assign to week
 		t, _ := time.Parse("2006-01-02", pw.Date)
 		day := t.Day()
 		idx := (day - 1) / 7
@@ -212,6 +217,7 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 			Weekday:     pw.Weekday,
 			Kind:        pw.Kind,
 			DurationMin: pw.DurationMin,
+			CaloriesEst: pw.CaloriesEst,
 			Exercises:   make([]ReportExercise, len(pw.Exercises)),
 		}
 		for i, pe := range pw.Exercises {
@@ -225,7 +231,6 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 		weeks[idx].Workouts = append(weeks[idx].Workouts, rw)
 	}
 
-	// Sort and collect volume by day
 	volumeByDay := make([]DayVolume, 0, len(dayVolMap))
 	for _, v := range dayVolMap {
 		volumeByDay = append(volumeByDay, *v)
@@ -234,7 +239,7 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 		return volumeByDay[i].Date < volumeByDay[j].Date
 	})
 
-	// ---- Exercise frequency stats ----
+	// ---- Semua latihan, urut frekuensi DESC ----
 	freqRows, err := db.Query(ctx, `
 		SELECT e.name, COUNT(DISTINCT we.workout_id) AS cnt
 		FROM workout_exercises we
@@ -251,33 +256,19 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 	}
 	defer freqRows.Close()
 
-	var allStats []ExerciseStat
+	var allExercises []ExerciseStat
 	for freqRows.Next() {
 		var s ExerciseStat
 		if err := freqRows.Scan(&s.Name, &s.Count); err != nil {
 			return nil, err
 		}
-		allStats = append(allStats, s)
+		allExercises = append(allExercises, s)
 	}
 	if err := freqRows.Err(); err != nil {
 		return nil, err
 	}
 
-	topExercises := allStats
-	if len(topExercises) > 5 {
-		topExercises = topExercises[:5]
-	}
-
-	var leastExercises []ExerciseStat
-	n := len(allStats)
-	if n > 5 {
-		start3 := max(5, n-3)
-		for i := n - 1; i >= start3; i-- {
-			leastExercises = append(leastExercises, allStats[i])
-		}
-	}
-
-	// ---- Weight opportunities ----
+	// ---- Peluang naik beban (semua, tanpa limit) ----
 	wRows, err := db.Query(ctx, `
 		SELECT e.name, MAX(s.weight_kg)::float8
 		FROM workout_exercises we
@@ -291,7 +282,6 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 		  AND s.weight_kg > 0
 		GROUP BY e.name
 		ORDER BY MAX(s.weight_kg) DESC
-		LIMIT 5
 	`, userID, start, end)
 	if err != nil {
 		return nil, err
@@ -315,7 +305,6 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 		return nil, err
 	}
 
-	// Filter weeks with no workouts
 	filledWeeks := make([]ReportWeek, 0, len(weeks))
 	for _, w := range weeks {
 		if len(w.Workouts) > 0 {
@@ -332,9 +321,9 @@ func (db *DB) GetMonthlyReportData(ctx context.Context, userID string, year, mon
 		TotalSessions:    len(pWorkouts),
 		TotalDurationMin: totalDur,
 		TotalVolumeKg:    math.Round(totalVol),
+		TotalCalories:    math.Round(totalCal),
 		Weeks:            filledWeeks,
-		TopExercises:     topExercises,
-		LeastExercises:   leastExercises,
+		AllExercises:     allExercises,
 		VolumeByDay:      volumeByDay,
 		WeightOps:        weightOps,
 	}, nil

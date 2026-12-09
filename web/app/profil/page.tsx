@@ -9,6 +9,7 @@ import { currentEmail } from "@/lib/session";
 import { fetchAllExercises } from "@/lib/exercises";
 import { UnitToggle } from "./unit-toggle";
 import { WeightEditor } from "./weight-editor";
+import { ReportSection } from "./report-section";
 import type { Unit } from "@/lib/format";
 
 export const instant = false;
@@ -61,6 +62,9 @@ async function ProfileContent() {
         <UnitToggle initial={profile.unit as Unit} />
         <p className="text-xs text-muted">Mempengaruhi tampilan jarak, kecepatan, dan berat badan.</p>
       </div>
+
+      {/* Laporan bulanan */}
+      <ReportSection />
 
       {/* Gerakan saya */}
       <Link

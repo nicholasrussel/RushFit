@@ -41,7 +41,9 @@ func callGeminiText(ctx context.Context, prompt string, maxTokens int) (string, 
 		return "", err
 	}
 
-	const maxRetries = 3
+	// Retry hanya untuk 503 (service unavailable sementara), bukan 429.
+	// 429 = rate limit aktif; retry justru memperburuk.
+	const maxRetries = 2
 	var (
 		resp    *http.Response
 		lastErr error
@@ -51,7 +53,7 @@ func callGeminiText(ctx context.Context, prompt string, maxTokens int) (string, 
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()
-			case <-time.After(time.Duration(attempt) * time.Second):
+			case <-time.After(2 * time.Second):
 			}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(body))
@@ -65,10 +67,16 @@ func callGeminiText(ctx context.Context, prompt string, maxTokens int) (string, 
 			lastErr = err
 			continue
 		}
-		if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == 429 {
+		if resp.StatusCode == 429 {
+			// Rate limited — langsung gagal, jangan retry.
 			io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
-			lastErr = fmt.Errorf("gemini: status %d", resp.StatusCode)
+			return "", fmt.Errorf("gemini: status 429 — coba lagi nanti")
+		}
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			lastErr = fmt.Errorf("gemini: status 503")
 			continue
 		}
 		break

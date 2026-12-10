@@ -51,6 +51,7 @@ func NewServer(db *store.DB) *gin.Engine {
 		u.POST("/templates/:id/start", s.touchTemplate)
 		u.GET("/reports/monthly/pdf", s.getMonthlyReportPDF)
 		u.DELETE("/workouts", s.deleteAllWorkouts)
+		u.GET("/personal-records", s.listPersonalRecords)
 	}
 
 	return r

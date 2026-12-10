@@ -66,6 +66,15 @@ async function ProfileContent() {
       {/* Laporan bulanan */}
       <ReportSection />
 
+      {/* Rekor Pribadi */}
+      <Link
+        href="/profil/pr"
+        className="flex items-center justify-between rounded-2xl border border-line bg-card px-5 py-4 hover:bg-paper transition-colors"
+      >
+        <span className="font-medium text-ink">Rekor Pribadi</span>
+        <span className="text-sm text-muted">PR ›</span>
+      </Link>
+
       {/* Gerakan saya */}
       <Link
         href="/profil/gerakan"

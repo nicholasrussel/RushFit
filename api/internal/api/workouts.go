@@ -395,6 +395,8 @@ func (s *Server) createWorkout(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// Record PRs (best-effort)
+	_ = s.db.RecordPRsForWorkout(ctx, user.ID, w.ID, w.StartedAt)
 	c.JSON(http.StatusCreated, w)
 }
 
@@ -440,6 +442,8 @@ func (s *Server) updateWorkout(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// Re-record PRs after update (best-effort)
+	_ = s.db.RecordPRsForWorkout(ctx, user.ID, w.ID, w.StartedAt)
 	c.JSON(http.StatusOK, w)
 }
 

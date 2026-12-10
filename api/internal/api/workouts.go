@@ -469,10 +469,17 @@ func (s *Server) listWorkouts(c *gin.Context) {
 
 // GET /v1/workouts/:id
 func (s *Server) getWorkout(c *gin.Context) {
-	w, err := s.db.GetWorkout(c.Request.Context(), currentUser(c).ID, c.Param("id"))
+	uid := currentUser(c).ID
+	w, err := s.db.GetWorkout(c.Request.Context(), uid, c.Param("id"))
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	// Enrich with PR info (best-effort: skip on error)
+	if prMap, err := s.db.GetWorkoutPRMap(c.Request.Context(), uid, w.ID, w.StartedAt); err == nil {
+		for i := range w.Exercises {
+			w.Exercises[i].IsPR = prMap[w.Exercises[i].ExerciseID]
+		}
 	}
 	c.JSON(http.StatusOK, w)
 }

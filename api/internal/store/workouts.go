@@ -393,6 +393,7 @@ type WorkoutExercise struct {
 	Calories   *float64     `json:"calories"`
 	VolumeKg   float64      `json:"volume_kg"`
 	Sets       []WorkoutSet `json:"sets"`
+	IsPR       bool         `json:"is_pr,omitempty"`
 }
 
 type WorkoutCardio struct {
@@ -534,6 +535,75 @@ func (db *DB) CreateExercise(ctx context.Context, userID, name, muscleGroup, kin
 		Scan(&e.ID, &e.Name, &e.MuscleGroup, &e.Kind, &e.CompendiumCode,
 			&e.BodyweightFactor, &e.Measure, &e.IsBuiltin)
 	return e, err
+}
+
+// GetWorkoutPRMap returns a map of exercise_id -> true for exercises in the given
+// workout that set a new personal record compared to all prior sessions.
+// PR logic per exercise kind:
+//   - gym + reps: new highest weight_kg
+//   - timed (seconds): new highest reps (which stores duration)
+//   - bodyweight with extra weight: new highest extra_weight_kg
+//   - bodyweight without extra: new highest reps
+func (db *DB) GetWorkoutPRMap(ctx context.Context, userID, workoutID string, startedAt time.Time) (map[string]bool, error) {
+	rows, err := db.Query(ctx, `
+		WITH this_w AS (
+			SELECT
+				we.exercise_id::text,
+				e.kind,
+				e.measure,
+				MAX(s.weight_kg)::float8                          AS max_weight,
+				MAX(s.reps)                                       AS max_reps,
+				MAX(COALESCE(s.extra_weight_kg, 0))::float8       AS max_extra
+			FROM workout_exercises we
+			JOIN exercises e   ON e.id = we.exercise_id
+			JOIN sets s        ON s.workout_exercise_id = we.id
+			WHERE we.workout_id = $1::uuid
+			GROUP BY we.exercise_id, e.kind, e.measure
+		),
+		hist AS (
+			SELECT
+				we.exercise_id::text,
+				MAX(s.weight_kg)::float8                          AS hist_weight,
+				MAX(s.reps)                                       AS hist_reps,
+				MAX(COALESCE(s.extra_weight_kg, 0))::float8       AS hist_extra
+			FROM workouts w
+			JOIN workout_exercises we ON we.workout_id = w.id
+			JOIN sets s              ON s.workout_exercise_id = we.id
+			WHERE w.user_id = $2::uuid
+			  AND w.started_at < $3
+			  AND w.id::text != $1
+			GROUP BY we.exercise_id
+		)
+		SELECT
+			tw.exercise_id,
+			CASE
+				WHEN tw.kind = 'gym' AND tw.measure = 'reps'
+					THEN tw.max_weight > COALESCE(h.hist_weight, 0)
+				WHEN tw.measure = 'seconds'
+					THEN tw.max_reps > COALESCE(h.hist_reps, 0)
+				WHEN tw.max_extra > 0
+					THEN tw.max_extra > COALESCE(h.hist_extra, 0)
+				ELSE
+					tw.max_reps > COALESCE(h.hist_reps, 0)
+			END AS is_pr
+		FROM this_w tw
+		LEFT JOIN hist h ON h.exercise_id = tw.exercise_id
+	`, workoutID, userID, startedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := map[string]bool{}
+	for rows.Next() {
+		var exID string
+		var isPR bool
+		if err := rows.Scan(&exID, &isPR); err != nil {
+			return nil, err
+		}
+		result[exID] = isPR
+	}
+	return result, rows.Err()
 }
 
 // DeleteExercise menghapus gerakan kustom milik pengguna; mengembalikan ErrNotFound

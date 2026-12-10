@@ -77,6 +77,7 @@ export type Workout = {
     calories: number | null;
     volume_kg: number;
     sets: WorkoutSet[];
+    is_pr?: boolean;
   }[];
 };
 

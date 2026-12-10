@@ -77,8 +77,15 @@ export function ExerciseList({ w, unit = "metric" }: { w: Workout; unit?: Unit }
       {w.exercises.map((e, i) => (
         <Card key={i}>
           <div className="flex items-baseline justify-between gap-3">
-            <p className="font-medium text-ink">{e.name}</p>
-            {e.calories != null ? <p className="text-sm text-accent">{formatKcal(e.calories)}</p> : null}
+            <div className="flex items-center gap-2 min-w-0">
+              <p className="font-medium text-ink truncate">{e.name}</p>
+              {e.is_pr && (
+                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400">
+                  PR
+                </span>
+              )}
+            </div>
+            {e.calories != null ? <p className="shrink-0 text-sm text-accent">{formatKcal(e.calories)}</p> : null}
           </div>
           <p className="mt-1 text-sm text-muted tabular-nums">
             {e.sets.map((s) => setText(w.kind, s, e.measure, unit)).join("  ·  ")}

@@ -58,6 +58,30 @@ func (s *Server) getMonthlyReportPDF(c *gin.Context) {
 	c.Data(http.StatusOK, "application/pdf", buf.Bytes())
 }
 
+// GET /v1/reports/monthly/data?year=YYYY&month=M
+func (s *Server) getMonthlyReportData(c *gin.Context) {
+	year, month, ok := parseYearMonth(c)
+	if !ok {
+		return
+	}
+	uid := currentUser(c).ID
+	data, err := s.db.GetMonthlyReportData(c.Request.Context(), uid, year, month)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if data.TotalSessions == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "tidak ada data latihan untuk bulan ini"})
+		return
+	}
+	if prompt := buildInsightsPrompt(data); prompt != "" {
+		if text, gerr := callGeminiText(c.Request.Context(), prompt, 800); gerr == nil {
+			data.Insights = strings.TrimSpace(text)
+		}
+	}
+	c.JSON(http.StatusOK, data)
+}
+
 // DELETE /v1/workouts — hapus semua sesi latihan pengguna
 func (s *Server) deleteAllWorkouts(c *gin.Context) {
 	uid := currentUser(c).ID

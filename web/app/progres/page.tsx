@@ -59,6 +59,17 @@ export default async function ProgresPage() {
       <div className="mx-auto w-full max-w-md space-y-5">
         <PageHeader title="Progres" />
 
+        <Link
+          href="/progres/insight"
+          className="flex items-center justify-between rounded-2xl border border-line bg-card px-5 py-4 hover:bg-paper transition-colors"
+        >
+          <div>
+            <p className="font-medium text-ink text-sm">Laporan Bulanan</p>
+            <p className="text-xs text-muted mt-0.5">Statistik, volume, dan analisis AI</p>
+          </div>
+          <span className="text-muted">›</span>
+        </Link>
+
         <RecSection
           recs={recsData.recommendations}
           error={recsData.error}

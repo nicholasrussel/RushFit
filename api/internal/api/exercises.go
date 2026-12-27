@@ -63,6 +63,10 @@ func (s *Server) createExercise(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "kode Compendium tidak valid untuk jenis ini"})
 		return
 	}
+	if in.BodyweightFactor != nil && (*in.BodyweightFactor <= 0 || *in.BodyweightFactor > 1) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bodyweight_factor harus antara 0 dan 1 (eksklusif)"})
+		return
+	}
 
 	e, err := s.db.CreateExercise(c.Request.Context(), user.ID,
 		in.Name, in.MuscleGroup, in.Kind, in.CompendiumCode, in.BodyweightFactor)

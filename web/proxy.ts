@@ -9,6 +9,13 @@ export default auth((req) => {
   const isAuthed = !!req.auth;
 
   if (!isAuthed && !isPublic) {
+    // API routes dikembalikan 401 JSON, bukan redirect HTML.
+    if (pathname.startsWith("/api/")) {
+      return new NextResponse(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     return NextResponse.redirect(new URL("/login", req.url));
   }
 

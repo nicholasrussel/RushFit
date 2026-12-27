@@ -279,9 +279,20 @@ func (s *Server) listRecommendations(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"recommendations": list, "generated": !fresh})
 }
 
-// POST /v1/recommendations/refresh — paksa regenerasi
+// POST /v1/recommendations/refresh — paksa regenerasi (cooldown 5 menit)
 func (s *Server) refreshRecommendations(c *gin.Context) {
 	uid := currentUser(c).ID
+
+	var lastGen *time.Time
+	_ = s.db.QueryRow(c.Request.Context(),
+		`SELECT MAX(generated_at) FROM recommendations WHERE user_id = $1::uuid`,
+		uid,
+	).Scan(&lastGen)
+	if lastGen != nil && time.Since(*lastGen) < 5*time.Minute {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "tunggu beberapa menit sebelum refresh ulang"})
+		return
+	}
+
 	if err := s.generateAndStore(c.Request.Context(), uid); err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 		return

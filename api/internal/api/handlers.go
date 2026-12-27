@@ -16,7 +16,14 @@ type Server struct {
 func NewServer(db *store.DB) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	s := &Server{db: db}
-	r := gin.Default()
+	// gin.New() tanpa Logger bawaan — Logger Gin mencatat semua header termasuk
+	// X-Internal-Key ke log, yang berbahaya jika log bisa diakses orang lain.
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20) // 1 MB
+		c.Next()
+	})
 
 	r.GET("/healthz", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
 
